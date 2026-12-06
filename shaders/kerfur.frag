@@ -7,6 +7,9 @@
 // two stripes, and another separates two rows of cells. Cells cover the whole
 // item, unlit outside the picture, and the cells an edge of the item cuts
 // through are drawn in part.
+//
+// The face lights its cells in the LED colour. A picture shown in true
+// colour lights each cell in the cell's own colour instead.
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -34,9 +37,12 @@ layout(std140, binding = 0) uniform buf {
     float ledScreenRowGap;
     // How far a bright stripe washes towards white at its core.
     float ledScreenWhiteCore;
+    // 1 to light each cell in its own colour, 0 in the LED colour.
+    float trueColour;
 };
 
-// One texel per cell: how lit the cell is, in the red channel.
+// One texel per cell: how lit each channel of the cell is. The face lights
+// all three alike.
 layout(binding = 1) uniform sampler2D cellLevels;
 
 // 1 for a cell of the picture, 0 for one outside it.
@@ -52,8 +58,8 @@ float inPicture(vec2 cell)
 vec3 cellEmission(vec2 cell)
 {
     vec2 texel = clamp(cell, vec2(0.0), faceCells - 1.0);
-    float level = texture(cellLevels, (texel + 0.5) / faceCells).r;
-    return inPicture(cell) * level * ledScreenLedColor.rgb;
+    vec3 level = texture(cellLevels, (texel + 0.5) / faceCells).rgb;
+    return inPicture(cell) * level * mix(ledScreenLedColor.rgb, vec3(1.0), trueColour);
 }
 
 void main()

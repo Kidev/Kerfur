@@ -28,9 +28,6 @@ Item {
     readonly property bool faceTrackingActive: tracker.enabled && tracker.following
     // How long a press on the face lasts before it counts as `held`.
     readonly property int holdDuration: 3000
-    // How long the left and right buttons are held together before the face
-    // turns angry.
-    readonly property int angerHoldDuration: 2000
     // Angry, until the next press or touch: the rig's angry blend at full,
     // with `Meows.angrySound` playing over and over.
     property bool isAngry: false
@@ -42,6 +39,8 @@ Item {
     // Asleep while the models are stopped and only motion is looked for.
     readonly property bool isSleeping: tracker.enabled && tracker.watching
     readonly property bool isWinking: rig.playing === "wink_left" || rig.playing === "wink_right"
+    // A picture from `Images` is shown in place of the face.
+    readonly property bool isShowingImage: Images.shown.toString() !== ""
     // How long the eyes stay on the side where somebody was last seen before
     // they look straight ahead again.
     readonly property int lookAheadDelay: Math.round(KSettings.lookAheadAfterSeconds * 1000)
@@ -167,7 +166,9 @@ Item {
         }
     }
 
-    // One eye closed, on a side picked at random, until `stopWinking`.
+    // One eye closed, on a side picked at random, until `stopWinking`. The
+    // eye closes fully however soon `stopWinking` follows, and opens again
+    // from there.
     function startWinking() {
         if (root.isReacting) {
             return;
@@ -178,6 +179,15 @@ Item {
     function stopWinking() {
         rig.stop("wink_left");
         rig.stop("wink_right");
+    }
+
+    // The rig's `anim` clip: the blink loop with the mouth opened once, at
+    // its own timing.
+    function playAnim() {
+        if (root.isReacting) {
+            return;
+        }
+        rig.play("anim");
     }
 
     function becomeAngry() {
@@ -192,6 +202,17 @@ Item {
     function calmDown() {
         root.isAngry = false;
         angryPlayer.stop();
+    }
+
+    // Ends what a press or a touch ends: the angry face and a shown picture.
+    // True when there was something to end, and the press does nothing else.
+    function dismiss() {
+        if (!root.isAngry && !root.isShowingImage) {
+            return false;
+        }
+        root.calmDown();
+        Images.hide();
+        return true;
     }
 
     visible: true
@@ -452,7 +473,8 @@ Item {
     }
 
     // What the LED screen lights: the face, and the marks of a sleeping face
-    // beside it, laid over the picture.
+    // beside it, laid over the picture, or a picture from `Images` in their
+    // place.
     Item {
         id: faceLayer
 
@@ -470,6 +492,7 @@ Item {
             anchors.fill: parent
             animationFiles: ["qrc:/assets/face/clips.json"]
             source: "qrc:/assets/face/rig.json"
+            visible: !root.isShowingImage
 
             onFinished: root.showSleep()
             // Loading clears every offset and animation.
@@ -499,7 +522,7 @@ Item {
             property real cycle: 0
 
             anchors.fill: parent
-            opacity: root.isSleeping && rig.playing === "sleep" ? 1 : 0
+            opacity: root.isSleeping && rig.playing === "sleep" && !root.isShowingImage ? 1 : 0
             visible: sleepMarks.opacity > 0
 
             Behavior on opacity {
@@ -570,6 +593,29 @@ Item {
                 }
             }
         }
+
+        // The picture `Images` shows, in place of the face, whole and centred
+        // on the screen. It is decoded at the size the LED screen captures,
+        // so a large file costs no more than a small one once loaded.
+        Image {
+            id: shownImage
+
+            anchors.fill: parent
+            asynchronous: true
+            cache: false
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            source: Images.shown
+            sourceSize: ledScreen.captureSize
+            visible: root.isShowingImage
+
+            onStatusChanged: {
+                if (shownImage.status === Image.Error) {
+                    console.warn("Face: cannot show", shownImage.source);
+                    Images.hide();
+                }
+            }
+        }
     }
 
     LedScreen {
@@ -577,7 +623,10 @@ Item {
 
         anchors.fill: parent
         source: faceLayer
+        // An image has its own density: every LED shows its own part of it.
+        ledScreenPixelDensity: root.isShowingImage ? KSettings.ledScreenImagePixelDensity : KSettings.ledScreenPixelDensity
         sourceSize: rig.pictureSize
+        trueColour: root.isShowingImage
     }
 
     Timer {
@@ -589,16 +638,8 @@ Item {
         onTriggered: root.held()
     }
 
-    Timer {
-        id: angerTimer
-
-        interval: root.angerHoldDuration
-        repeat: false
-
-        onTriggered: root.becomeAngry()
-    }
-
-    // A touch calms an angry face, and meows otherwise.
+    // A touch calms an angry face and puts away a shown picture, and meows
+    // otherwise.
     MultiPointTouchArea {
         id: touchArea
 
@@ -606,8 +647,7 @@ Item {
 
         onCanceled: holdTimer.stop()
         onPressed: {
-            if (root.isAngry) {
-                root.calmDown();
+            if (root.dismiss()) {
                 return;
             }
             root.meow();
@@ -618,16 +658,17 @@ Item {
 
     // The pupils follow the pointer while no one is being followed. The left
     // button meows like a touch, the middle one shows the pleasing face of a
-    // greeting, and the right one winks for as long as it is held. Both left
-    // and right held together for `angerHoldDuration` turn the face angry,
-    // and any press calms it again.
+    // greeting, the right one winks for as long as it is held, the back
+    // button (mouse 4) turns the face angry, and the forward button (mouse 5)
+    // plays the rig's `anim` clip. Any press calms an angry face and puts
+    // away a shown picture.
     MouseArea {
         id: gazeArea
 
         property bool maintainPosition: tracker.enabled && !tracker.following
         property bool useFaceTracking: tracker.enabled && tracker.following
 
-        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton | Qt.BackButton | Qt.ForwardButton
         anchors.fill: parent
         cursorShape: KSettings.showControls ? Qt.ArrowCursor : Qt.BlankCursor
         hoverEnabled: !useFaceTracking && !maintainPosition
@@ -635,17 +676,13 @@ Item {
 
         onCanceled: {
             holdTimer.stop();
-            angerTimer.stop();
             root.stopWinking();
         }
+        // The wink ends once the right button is up, whether or not its
+        // release reached this area.
         onPressedButtonsChanged: {
-            const both = Qt.LeftButton | Qt.RightButton;
-            if ((gazeArea.pressedButtons & both) === both && !root.isAngry) {
-                holdTimer.stop();
+            if (!(gazeArea.pressedButtons & Qt.RightButton)) {
                 root.stopWinking();
-                angerTimer.restart();
-            } else {
-                angerTimer.stop();
             }
         }
         onMouseXChanged: {
@@ -660,17 +697,15 @@ Item {
         }
         onPressed: mouse => {
             mouse.accepted = true;
-            if (root.isAngry) {
-                root.calmDown();
+            if (root.dismiss()) {
                 return;
             }
-            const both = Qt.LeftButton | Qt.RightButton;
-            if ((mouse.buttons & both) === both) {
-                // The second of the two: `onPressedButtonsChanged` waits for
-                // the anger instead.
-                return;
-            }
-            if (mouse.button === Qt.RightButton) {
+            if (mouse.button === Qt.BackButton) {
+                holdTimer.stop();
+                root.becomeAngry();
+            } else if (mouse.button === Qt.ForwardButton) {
+                root.playAnim();
+            } else if (mouse.button === Qt.RightButton) {
                 root.startWinking();
             } else if (mouse.button === Qt.MiddleButton) {
                 root.greet();

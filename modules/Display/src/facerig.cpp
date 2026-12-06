@@ -408,6 +408,22 @@ std::optional<FaceRig> FaceRig::fromJson(const QJsonObject &json, QString *error
             return refuse(QStringLiteral("a bone's reference transform has no inverse"));
         }
     }
+    // A translation `t` in the parent's space lands at R S t in component
+    // space, so its depth is the z row of R S, and (R S)^-1 z moves it in
+    // depth alone. The two dot to 1.
+    {
+        const QList<BoneTransform> component{rig.componentTransforms(rig.referencePose())};
+        const QVector3D depthAxis{0.0F, 0.0F, 1.0F};
+        for (qsizetype bone{0}; bone < rig.m_parents.size(); ++bone) {
+            const int parent{rig.m_parents.at(bone)};
+            const QMatrix4x4 frame{parent < 0 ? QMatrix4x4{} : matrixOf(component.at(parent))};
+            rig.m_depthRows.append(QVector3D{frame.mapVector(QVector3D{1.0F, 0.0F, 0.0F}).z(),
+                                             frame.mapVector(QVector3D{0.0F, 1.0F, 0.0F}).z(),
+                                             frame.mapVector(depthAxis).z()});
+            // Every reference matrix inverted above, so the parent's does too.
+            rig.m_depthSteps.append(frame.inverted().mapVector(depthAxis));
+        }
+    }
 
     // The mesh.
     const QJsonObject mesh{json.value(QLatin1String("mesh")).toObject()};
@@ -696,7 +712,33 @@ FacePose FaceRig::evaluate(const FacePose &slot, const QVariantMap &inputs,
     return pose;
 }
 
+FacePose FaceRig::layered(const FacePose &from, const FacePose &to, float weight) const
+{
+    FacePose pose{blended(from, to, weight)};
+    if (weight <= 0.0F || weight >= 1.0F) {
+        return pose;
+    }
+    const qsizetype count{std::min({pose.bones.size(), to.bones.size(), m_depthRows.size()})};
+    for (qsizetype bone{0}; bone < count; ++bone) {
+        QVector3D &translation{pose.bones[bone].translation};
+        const float jump{
+            QVector3D::dotProduct(m_depthRows.at(bone), to.bones.at(bone).translation - translation)};
+        translation += m_depthSteps.at(bone) * jump;
+    }
+    return pose;
+}
+
 QList<QPointF> FaceRig::draw(const FacePose &pose) const
+{
+    return drawTriangles(pose, nullptr);
+}
+
+QList<QPointF> FaceRig::draw(const FacePose &pose, const QList<int> &bones) const
+{
+    return drawTriangles(pose, &bones);
+}
+
+QList<QPointF> FaceRig::drawTriangles(const FacePose &pose, const QList<int> *bones) const
 {
     const QList<BoneTransform> component{componentTransforms(pose)};
     QList<QMatrix4x4> skin;
@@ -726,9 +768,22 @@ QList<QPointF> FaceRig::draw(const FacePose &pose) const
         placed.append(position);
     }
 
+    const auto skinnedToAsked = [this, bones](qsizetype vertex) {
+        for (const Influence &influence : m_influences.at(vertex)) {
+            if (influence.weight > 0.0F && bones->contains(influence.bone)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
     QList<QPointF> corners;
     corners.reserve(m_triangles.size());
     for (qsizetype t{0}; t + 2 < m_triangles.size(); t += 3) {
+        if (bones != nullptr && !skinnedToAsked(m_triangles.at(t)) && !skinnedToAsked(m_triangles.at(t + 1))
+            && !skinnedToAsked(m_triangles.at(t + 2))) {
+            continue;
+        }
         const QVector3D &a{placed.at(m_triangles.at(t))};
         const QVector3D &b{placed.at(m_triangles.at(t + 1))};
         const QVector3D &c{placed.at(m_triangles.at(t + 2))};

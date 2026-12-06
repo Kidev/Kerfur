@@ -227,13 +227,13 @@ upload-repo:
 	fi
 
 # The page goes up last: it names the build that the other files must already hold.
-# The server's assets/sounds/ holds the default sounds and is managed there: keep it excluded,
-# and never pass --delete to this mirror.
+# The server's assets/sounds/ and assets/img/ hold the default sounds and images and are managed
+# there: keep them excluded, and never pass --delete to this mirror.
 upload-web:
 	@if [ -n "$(WASM_UPLOAD_USERNAME)" ] && [ -n "$(WASM_UPLOAD_PASSWORD)" ] && [ -n "$(WASM_UPLOAD_SOCKET)" ]; then \
 		lftp -u "$(WASM_UPLOAD_USERNAME),$(WASM_UPLOAD_PASSWORD)" "$(WASM_UPLOAD_SOCKET)" -e "\
 		$(LFTP_SETUP) \
-		mirror -R --only-newer --verbose --exclude-glob index.html* --exclude ^assets/sounds/ $(ABS_INSTALL_DIR) $(PROJECT_TITLE); \
+		mirror -R --only-newer --verbose --exclude-glob index.html* --exclude ^assets/sounds/ --exclude ^assets/img/ $(ABS_INSTALL_DIR) $(PROJECT_TITLE); \
 		mput -O $(PROJECT_TITLE) $(ABS_INSTALL_DIR)/index.html*; \
 		quit"; \
 	else \

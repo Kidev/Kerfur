@@ -4,9 +4,11 @@
 #include "faceanimator.h"
 #include "facerig.h"
 
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QTest>
 
 #include <cmath>
@@ -110,6 +112,84 @@ QJsonObject edited(const std::function<void(QJsonObject &)> &edit)
     return json;
 }
 
+// The test rig with one more layer on its own bone: `lid` carries a quad at
+// depth 10, in front of the band, and the looping `wink` brings it to depth 0
+// while it moves the stack, and the front quad with it, out of the band
+// forward. The two move in opposite directions, as the face's own winks do.
+FaceRig winkingRig()
+{
+    const QJsonObject json{edited([](QJsonObject &json) {
+        QJsonArray bones = json.value(QStringLiteral("bones")).toArray();
+        bones.append(QJsonDocument::fromJson(R"({"name": "lid", "parent": 0, "translation": [0, 0, 0],
+            "rotation": [0, 0, 0, 1], "scale": [1, 1, 1]})").object());
+        json.insert(QStringLiteral("bones"), bones);
+
+        QJsonObject mesh{json.value(QStringLiteral("mesh")).toObject()};
+        QJsonArray positions = mesh.value(QStringLiteral("positions")).toArray();
+        QJsonArray influences = mesh.value(QStringLiteral("influences")).toArray();
+        QJsonArray triangles = mesh.value(QStringLiteral("triangles")).toArray();
+        for (const QJsonValue &corner : QJsonDocument::fromJson("[[80, 10, 10], [90, 10, 10], [90, 20, 10], [80, 20, 10]]").array()) {
+            positions.append(corner);
+            influences.append(QJsonArray{QJsonArray{3, 1}});
+        }
+        for (const int index : {12, 13, 14, 12, 14, 15}) {
+            triangles.append(index);
+        }
+        mesh.insert(QStringLiteral("positions"), positions);
+        mesh.insert(QStringLiteral("influences"), influences);
+        mesh.insert(QStringLiteral("triangles"), triangles);
+        json.insert(QStringLiteral("mesh"), mesh);
+
+        QJsonObject animations{json.value(QStringLiteral("animations")).toObject()};
+        animations.insert(QStringLiteral("wink"), QJsonDocument::fromJson(R"({"length": 0, "frames": 1,
+            "tracks": {"stack": {"translation": [[0, 0, 10]]}, "lid": {"translation": [[0, 0, -10]]}},
+            "curves": {}})").object());
+        json.insert(QStringLiteral("animations"), animations);
+    })};
+    QString error;
+    std::optional<FaceRig> rig{FaceRig::fromJson(json, &error)};
+    if (!rig) {
+        qFatal("the winking rig does not load: %s", qPrintable(error));
+    }
+    return *rig;
+}
+
+// Whether the front quad or the lid is drawn: the eye of the winking rig.
+bool showsTheEye(const QList<QPointF> &corners)
+{
+    return leftEdgeWithin(corners, 0.0, 25.0) >= 0.0 || leftEdgeWithin(corners, 80.0, 95.0) >= 0.0;
+}
+
+// The shipped face and its hand-made animations, read from the source tree.
+std::optional<FaceRig> shippedFace(QString *error)
+{
+    const QString assets{QStringLiteral(KERFUR_SOURCE_DIR "/assets/face/")};
+    QFile rigFile{assets + QStringLiteral("rig.json")};
+    QFile clipsFile{assets + QStringLiteral("clips.json")};
+    if (!rigFile.open(QIODevice::ReadOnly) || !clipsFile.open(QIODevice::ReadOnly)) {
+        *error = QStringLiteral("the face files cannot be read");
+        return std::nullopt;
+    }
+    std::optional<FaceRig> rig{FaceRig::fromJson(QJsonDocument::fromJson(rigFile.readAll()).object(), error)};
+    if (rig && !rig->addAnimations(QJsonDocument::fromJson(clipsFile.readAll()).object(), error)) {
+        return std::nullopt;
+    }
+    return rig;
+}
+
+// The bones of one eye of the shipped face: every eye_<shape>_<side> bone.
+QList<int> eyeBones(const FaceRig &rig, QChar side)
+{
+    const QRegularExpression pattern{QStringLiteral("^eye_[a-z]+_%1$").arg(side)};
+    QList<int> bones;
+    for (int bone{0}; bone < rig.boneCount(); ++bone) {
+        if (pattern.match(rig.boneName(bone)).hasMatch()) {
+            bones.append(bone);
+        }
+    }
+    return bones;
+}
+
 } // namespace
 
 /// The face rig and its animator: a rig file is read whole or refused, poses
@@ -133,6 +213,11 @@ private slots:
     void blendsInAndOutALoopingMontage();
     void endsAMontageOnItsTiming();
     void blendsOthersOutForANewMontage();
+    void swapsLayersAtOnceWhileBlending();
+    void finishesBlendingInBeforeAStop();
+    void stopsAMontageAtFullWeightAtOnce();
+    void drawsOnlyTheTrianglesOfTheBonesAsked();
+    void neverEmptiesAnEyeOfTheShippedFace();
     void sleepsUntilTheBaseMovesAgain();
     void appliesTheBlendedBranchByItsInput();
     void offsetsABoneOnTop();
@@ -336,8 +421,9 @@ void TestFaceRig::blendsInAndOutALoopingMontage()
     FaceAnimator animator{&rig};
     QVERIFY(animator.play(QStringLiteral("hold"), true));
     QCOMPARE(animator.playing(), QStringLiteral("hold"));
+    // Depth follows the montage from its first weight on.
     animator.advance(0.05);
-    QVERIFY(qFuzzyCompare(stackDepth(animator.pose()), 5.0F));
+    QCOMPARE(stackDepth(animator.pose()), 10.0F);
     animator.advance(0.1);
     QCOMPARE(stackDepth(animator.pose()), 10.0F);
     animator.advance(10.0);
@@ -346,8 +432,9 @@ void TestFaceRig::blendsInAndOutALoopingMontage()
 
     animator.stop(QStringLiteral("hold"));
     QCOMPARE(animator.playing(), QString{});
+    // And keeps to it until the last of its weight is gone.
     animator.advance(0.05);
-    QVERIFY(qFuzzyCompare(stackDepth(animator.pose()), 5.0F));
+    QCOMPARE(stackDepth(animator.pose()), 10.0F);
     QVERIFY(animator.takeFinished().isEmpty());
     animator.advance(0.06);
     QCOMPARE(animator.takeFinished(), QStringList{QStringLiteral("hold")});
@@ -386,6 +473,156 @@ void TestFaceRig::blendsOthersOutForANewMontage()
     animator.advance(0.06);
     QCOMPARE(animator.takeFinished(), QStringList{QStringLiteral("hold")});
     QCOMPARE(animator.playing(), QStringLiteral("lift"));
+}
+
+void TestFaceRig::swapsLayersAtOnceWhileBlending()
+{
+    const FaceRig rig{winkingRig()};
+    FaceAnimator animator{&rig};
+    QVERIFY(showsTheEye(rig.draw(animator.pose())));
+
+    QVERIFY(animator.play(QStringLiteral("wink"), true));
+    for (int step{0}; step < 120; ++step) {
+        animator.advance(0.001);
+        const QList<QPointF> corners{rig.draw(animator.pose())};
+        QVERIFY2(showsTheEye(corners), qPrintable(QStringLiteral("empty blending in at %1 ms").arg(step + 1)));
+        // The lid replaces the front quad at once.
+        QCOMPARE(leftEdgeWithin(corners, 0.0, 25.0), -1.0);
+    }
+
+    animator.stop(QStringLiteral("wink"));
+    for (int step{0}; step < 120; ++step) {
+        animator.advance(0.001);
+        QVERIFY2(showsTheEye(rig.draw(animator.pose())),
+                 qPrintable(QStringLiteral("empty blending out at %1 ms").arg(step + 1)));
+    }
+    QCOMPARE(animator.takeFinished(), QStringList{QStringLiteral("wink")});
+    QCOMPARE(leftEdgeWithin(rig.draw(animator.pose()), 0.0, 25.0), 10.0);
+}
+
+void TestFaceRig::finishesBlendingInBeforeAStop()
+{
+    const FaceRig rig{loadRig()};
+    FaceAnimator animator{&rig};
+    QVERIFY(animator.play(QStringLiteral("hold"), true));
+    animator.advance(0.02);
+
+    animator.stop(QStringLiteral("hold"));
+    QCOMPARE(animator.playing(), QStringLiteral("hold"));
+    // Full weight at 0.1 s: the blend out starts there and takes 0.1 s.
+    animator.advance(0.09);
+    QCOMPARE(animator.playing(), QString{});
+    animator.advance(0.09);
+    QVERIFY(animator.takeFinished().isEmpty());
+    QCOMPARE(stackDepth(animator.pose()), 10.0F);
+    animator.advance(0.02);
+    QCOMPARE(animator.takeFinished(), QStringList{QStringLiteral("hold")});
+    QCOMPARE(stackDepth(animator.pose()), 0.0F);
+}
+
+void TestFaceRig::stopsAMontageAtFullWeightAtOnce()
+{
+    const FaceRig rig{loadRig()};
+    FaceAnimator animator{&rig};
+    QVERIFY(animator.play(QStringLiteral("hold"), true));
+    animator.advance(0.15);
+
+    animator.stop(QStringLiteral("hold"));
+    QCOMPARE(animator.playing(), QString{});
+    animator.advance(0.11);
+    QCOMPARE(animator.takeFinished(), QStringList{QStringLiteral("hold")});
+}
+
+void TestFaceRig::drawsOnlyTheTrianglesOfTheBonesAsked()
+{
+    const FaceRig rig{loadRig()};
+    const QList<QPointF> mark{rig.draw(rig.referencePose(), {rig.boneIndex(QStringLiteral("mark"))})};
+    QCOMPARE(mark.size(), 6);
+    QCOMPARE(leftEdgeWithin(mark, 25.0, 50.0), 30.0);
+    QCOMPARE(leftEdgeWithin(mark, 0.0, 25.0), -1.0);
+    QVERIFY(rig.draw(rig.referencePose(), QList<int>{}).isEmpty());
+}
+
+void TestFaceRig::neverEmptiesAnEyeOfTheShippedFace()
+{
+    QString error;
+    const std::optional<FaceRig> loaded{shippedFace(&error)};
+    QVERIFY2(loaded.has_value(), qPrintable(error));
+    const FaceRig &rig{*loaded};
+    const QList<int> left{eyeBones(rig, QLatin1Char('L'))};
+    const QList<int> right{eyeBones(rig, QLatin1Char('R'))};
+    QCOMPARE(left.size(), 4);
+    QCOMPARE(right.size(), 4);
+    const QVariantMap inputs{rig.defaultInputs()};
+    QStringList montages{rig.animationNames()};
+    montages.removeAll(rig.baseAnimation());
+
+    // Every frame, `step` seconds apart, until `until` seconds have passed or
+    // every montage has ended.
+    const auto run = [&](FaceAnimator &animator, double until, double step, const QString &what,
+                         const std::function<void(double)> &at) {
+        for (double time{0.0}; time < until; time += step) {
+            at(time);
+            animator.advance(step);
+            const FacePose pose{rig.evaluate(animator.pose(), inputs, {})};
+            if (rig.draw(pose, left).isEmpty() || rig.draw(pose, right).isEmpty()) {
+                return QStringLiteral("%1: an eye is empty at %2 s").arg(what).arg(time + step);
+            }
+        }
+        return QString{};
+    };
+
+    // The base alone, through a whole loop.
+    {
+        FaceAnimator animator{&rig};
+        animator.setBase(rig.baseAnimation());
+        const QString failure{run(animator, rig.clip(rig.baseAnimation())->length, 0.001,
+                                  rig.baseAnimation(), [](double) {})};
+        QVERIFY2(failure.isEmpty(), qPrintable(failure));
+    }
+
+    // Each montage over the base, from several points of the base, stopped
+    // at once, part way into its blend, and well after it.
+    for (const QString &name : std::as_const(montages)) {
+        const bool loop{rig.clip(name)->length <= 0.0};
+        for (const double baseTime : {0.0, 0.03, 0.1, 1.0}) {
+            for (const double stopAt : {0.0, 0.03, 0.4}) {
+                FaceAnimator animator{&rig};
+                animator.setBase(rig.baseAnimation());
+                animator.advance(baseTime);
+                QVERIFY(animator.play(name, loop));
+                const QString failure{run(animator, rig.clip(name)->length + 0.8, 0.001,
+                                          QStringLiteral("%1 from %2 s, stopped at %3 s").arg(name).arg(baseTime).arg(stopAt),
+                                          [&](double time) {
+                                              if (loop && time <= stopAt && stopAt < time + 0.001) {
+                                                  animator.stop(name);
+                                              }
+                                          })};
+                QVERIFY2(failure.isEmpty(), qPrintable(failure));
+            }
+        }
+    }
+
+    // Each montage taken over by every other one, part way into its blend
+    // and once it plays fully.
+    for (const QString &first : std::as_const(montages)) {
+        for (const QString &second : std::as_const(montages)) {
+            for (const double switchAt : {0.03, 0.4}) {
+                FaceAnimator animator{&rig};
+                animator.setBase(rig.baseAnimation());
+                QVERIFY(animator.play(first, rig.clip(first)->length <= 0.0));
+                const bool secondLoops{rig.clip(second)->length <= 0.0};
+                const QString failure{run(animator, switchAt + rig.clip(second)->length + 0.5, 0.002,
+                                          QStringLiteral("%1 taken over by %2 at %3 s").arg(first, second).arg(switchAt),
+                                          [&](double time) {
+                                              if (time <= switchAt && switchAt < time + 0.002) {
+                                                  animator.play(second, secondLoops);
+                                              }
+                                          })};
+                QVERIFY2(failure.isEmpty(), qPrintable(failure));
+            }
+        }
+    }
 }
 
 void TestFaceRig::sleepsUntilTheBaseMovesAgain()

@@ -40,6 +40,14 @@ Window {
         onActivated: root.toggleControls()
     }
 
+    // A picture from `Images`, picked at random, in place of the face.
+    Shortcut {
+        enabled: !root.typing()
+        sequence: "P"
+
+        onActivated: Images.showRandom()
+    }
+
     Face {
         id: face
 

@@ -26,6 +26,7 @@
 
 #ifdef Q_OS_WASM
 #include "browserfile.h"
+#include "webfolder.h"
 
 #include <emscripten.h>
 #endif
@@ -87,10 +88,9 @@ QString localPath(const QUrl &file)
 }
 
 #ifdef Q_OS_WASM
-/// The library the web build's storage callbacks report to. Set before the
-/// mount is started, because a mount that fails reports synchronously, from
-/// inside the constructor, where `instance()` is not yet safe to call.
-IdentityLibrary *storageOwner{nullptr};
+/// The library the web build's voice decoder reports to. Set in the
+/// constructor, where `instance()` is not yet safe to call.
+IdentityLibrary *voiceDecodeOwner{nullptr};
 #endif
 
 } // namespace
@@ -98,52 +98,6 @@ IdentityLibrary *storageOwner{nullptr};
 } // namespace Kerfur
 
 #ifdef Q_OS_WASM
-
-// The directory is mounted on IndexedDB and read back once. Writes before that
-// first read completes would be lost to it, which is what `ready` guards.
-EM_JS(void, kerfurMountIdentityStorage, (const char *path), {
-    const directory = UTF8ToString(path);
-    try {
-        FS.mkdirTree(directory);
-        FS.mount(IDBFS, {}, directory);
-    } catch (error) {
-        console.warn("identities: cannot mount IndexedDB at " + directory + ": " + error);
-        _kerfurIdentityStorageLoaded(0);
-        return;
-    }
-    FS.syncfs(true, function(error) {
-        if (error) {
-            console.warn("identities: cannot read IndexedDB: " + error);
-        }
-        _kerfurIdentityStorageLoaded(error ? 0 : 1);
-    });
-})
-
-EM_JS(void, kerfurPersistIdentityStorage, (), {
-    FS.syncfs(false, function(error) {
-        if (error) {
-            console.warn("identities: cannot write IndexedDB: " + error);
-        }
-        _kerfurIdentityStoragePersisted(error ? 0 : 1);
-    });
-})
-
-// Asks the browser to stop clearing this site's storage under disk pressure.
-// Firefox asks the user, so it is requested once there is somebody to lose:
-// the stored models alone are fetched again on the next visit. A browser that
-// already granted it is not asked again.
-EM_JS(void, kerfurRequestDurableStorage, (), {
-    if (typeof navigator === "undefined" || !navigator.storage || !navigator.storage.persist) {
-        return;
-    }
-    navigator.storage.persisted()
-        .then(function(persisted) { return persisted || navigator.storage.persist(); })
-        .then(function(granted) {
-            console.info("identities: browser storage is "
-                         + (granted ? "persistent" : "best effort and may be cleared under disk pressure"));
-        })
-        .catch(function(error) { console.warn("identities: cannot request persistent storage: " + error); });
-})
 
 // Qt has no audio decoder in the browser, so a recording in any container the
 // browser can play is decoded by Web Audio. The offline context resamples it
@@ -195,33 +149,13 @@ extern "C" EMSCRIPTEN_KEEPALIVE void kerfurVoiceDecoded(int request, int frames,
         samples = QList<float>(decodedVoice.cbegin(), decodedVoice.cbegin() + frames);
     }
     decodedVoice = {};
-    if (Kerfur::storageOwner != nullptr) {
-        QMetaObject::invokeMethod(Kerfur::storageOwner,
+    if (Kerfur::voiceDecodeOwner != nullptr) {
+        QMetaObject::invokeMethod(Kerfur::voiceDecodeOwner,
                                   "applyDecodedVoice",
                                   Qt::QueuedConnection,
                                   Q_ARG(int, request),
                                   Q_ARG(QList<float>, samples),
                                   Q_ARG(int, sampleRate));
-    }
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE void kerfurIdentityStorageLoaded(int loaded)
-{
-    if (Kerfur::storageOwner != nullptr) {
-        QMetaObject::invokeMethod(Kerfur::storageOwner,
-                                  "applyStorageLoaded",
-                                  Qt::QueuedConnection,
-                                  Q_ARG(bool, loaded != 0));
-    }
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE void kerfurIdentityStoragePersisted(int persisted)
-{
-    if (Kerfur::storageOwner != nullptr) {
-        QMetaObject::invokeMethod(Kerfur::storageOwner,
-                                  "applyStoragePersisted",
-                                  Qt::QueuedConnection,
-                                  Q_ARG(bool, persisted != 0));
     }
 }
 
@@ -235,8 +169,10 @@ IdentityLibrary::IdentityLibrary(const QString &directory, QObject *parent)
 {
 #ifdef Q_OS_WASM
     if (!m_directory.isEmpty()) {
-        storageOwner = this;
-        kerfurMountIdentityStorage(m_directory.toUtf8().constData());
+        voiceDecodeOwner = this;
+        // Read back once. Writes before that first read completes would be
+        // lost to it, which is what `ready` guards.
+        mountBrowserStorage(this, m_directory, [this](bool loaded) { applyStorageLoaded(loaded); });
         return;
     }
 #endif
@@ -583,7 +519,7 @@ bool IdentityLibrary::enrol(const QString &name,
     emit stagedChanged();
     commit();
 #ifdef Q_OS_WASM
-    kerfurRequestDurableStorage();
+    requestDurableBrowserStorage();
 #endif
     succeed();
     return true;
@@ -982,7 +918,9 @@ void IdentityLibrary::refreshPeople()
 void IdentityLibrary::persist()
 {
 #ifdef Q_OS_WASM
-    kerfurPersistIdentityStorage();
+    persistBrowserStorage(this, m_directory, [this](bool persisted) {
+        applyStoragePersisted(persisted);
+    });
 #endif
 }
 

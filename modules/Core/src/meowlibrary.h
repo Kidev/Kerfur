@@ -15,6 +15,8 @@
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
+#include "webfolder.h"
+
 class QQmlEngine;
 class QJSEngine;
 
@@ -83,12 +85,6 @@ public:
     static QString defaultsFolder();
     /// The file in the directory that records the defaults offered.
     static QString defaultsRecordName();
-
-    /// The file names a listing of `defaultsFolder()` names: either a JSON
-    /// array of names (its `index.json`), or the HTML page a web server
-    /// generates for the folder, whose relative links are taken as names.
-    /// Names are returned as listed, unchecked.
-    static QStringList namesInListing(const QByteArray &listing);
 
     /// Whether `name` is a plain file name with one of `suffixes()`: no
     /// folder, no leading dot, no control character.
@@ -187,26 +183,16 @@ signals:
     void angrySoundChanged();
     void problemChanged();
 
-private slots:
+private:
     /// The web build's first read of IndexedDB has finished.
     void applyStorageLoaded(bool loaded);
     void applyStoragePersisted(bool persisted);
     /// The web build has read the listing of `defaultsFolder()`, empty when
     /// there is none.
     void applyDefaultsListing(const QByteArray &listing);
-    /// The web build has fetched the default started under `request`.
-    /// `status` is one of `DefaultFetch`.
-    void applyDefaultFetched(int request, int status, const QByteArray &data);
-
-private:
-    /// What the browser reports for one default sound.
-    enum DefaultFetch {
-        /// The network or the server failed: it is offered again next time.
-        DefaultFailed = 0,
-        DefaultFetched = 1,
-        /// Larger than `maximumSoundBytes`: refused without being read.
-        DefaultTooLarge = 2,
-    };
+    /// The web build has fetched the default started under `request`. A
+    /// failed fetch is offered again on the next visit.
+    void applyDefaultFetched(int request, WebFetch status, const QByteArray &data);
 
     /// Reads the local sound file `file` into `data`, with its name in
     /// `fileName`. On failure, reports it and returns false.

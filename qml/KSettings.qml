@@ -78,6 +78,7 @@ KSettingsValues {
         property alias glowMaxBrightness: root.glowMaxBrightness
         property alias ledScreenFadeIn: root.ledScreenFadeIn
         property alias ledScreenFadeOut: root.ledScreenFadeOut
+        property alias ledScreenImagePixelDensity: root.ledScreenImagePixelDensity
         property alias ledScreenOffLevel: root.ledScreenOffLevel
         property alias ledScreenPixelDensity: root.ledScreenPixelDensity
         property alias ledScreenRowGap: root.ledScreenRowGap

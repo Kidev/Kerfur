@@ -4,12 +4,12 @@
 #include "meowlibrary.h"
 
 #include "identitylibrary.h"
+#include "webfolder.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJSEngine>
-#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonParseError>
 #include <QJsonValue>
@@ -28,8 +28,6 @@
 
 #ifdef Q_OS_WASM
 #include "browserfile.h"
-
-#include <emscripten.h>
 #endif
 
 namespace Kerfur {
@@ -69,9 +67,6 @@ QString describeSuffixes()
                             : dotted.join(QStringLiteral(", ")) + QStringLiteral(" or ") + last;
 }
 
-/// The longest file name a default sound may have.
-constexpr qsizetype maximumNameLength{255};
-
 const QString fileKey{QStringLiteral("file")};
 const QString angryKey{QStringLiteral("angry")};
 const QString removedKey{QStringLiteral("removed")};
@@ -93,233 +88,7 @@ quint64 defaultMeowNumber(const QString &name)
     return ok ? number : std::numeric_limits<quint64>::max();
 }
 
-/// The character references a server writes into a link: the five XML ones
-/// and the apostrophe in both numeric forms.
-QString decodeCharacterReferences(QString text)
-{
-    text.replace(QStringLiteral("&lt;"), QStringLiteral("<"));
-    text.replace(QStringLiteral("&gt;"), QStringLiteral(">"));
-    text.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
-    text.replace(QStringLiteral("&#39;"), QStringLiteral("'"));
-    text.replace(QStringLiteral("&#x27;"), QStringLiteral("'"));
-    text.replace(QStringLiteral("&apos;"), QStringLiteral("'"));
-    // Last, so that `&amp;lt;` stays `&lt;`.
-    text.replace(QStringLiteral("&amp;"), QStringLiteral("&"));
-    return text;
-}
-
-#ifdef Q_OS_WASM
-/// Bytes the browser hands over, between `kerfurMeowTransferBuffer` and the
-/// call that reads them, which the browser makes in one go on the main thread.
-QByteArray meowTransfer;
-
-/// The library the web build's storage callbacks report to. Set before the
-/// mount is started, because a mount that fails reports synchronously, from
-/// inside the constructor, where `instance()` is not yet safe to call.
-MeowLibrary *meowStorageOwner{nullptr};
-#endif
-
 } // namespace
-
-} // namespace Kerfur
-
-#ifdef Q_OS_WASM
-
-// The directory is mounted on IndexedDB and read back once. Writes before that
-// first read completes would be lost to it, which is what `ready` guards.
-// clang-format off
-EM_JS(void, kerfurMountMeowStorage, (const char *path), {
-    const directory = UTF8ToString(path);
-    try {
-        FS.mkdirTree(directory);
-        FS.mount(IDBFS, {}, directory);
-    } catch (error) {
-        console.warn("meows: cannot mount IndexedDB at " + directory + ": " + error);
-        _kerfurMeowStorageLoaded(0);
-        return;
-    }
-    FS.syncfs(true, function(error) {
-        if (error) {
-            console.warn("meows: cannot read IndexedDB: " + error);
-        }
-        _kerfurMeowStorageLoaded(error ? 0 : 1);
-    });
-})
-
-EM_JS(void, kerfurPersistMeowStorage, (), {
-    FS.syncfs(false, function(error) {
-        if (error) {
-            console.warn("meows: cannot write IndexedDB: " + error);
-        }
-        _kerfurMeowStoragePersisted(error ? 0 : 1);
-    });
-})
-
-// Asks the browser to stop clearing this site's storage under disk pressure,
-// once there is a sound to lose. A browser that already granted it is not
-// asked again.
-EM_JS(void, kerfurRequestDurableMeowStorage, (), {
-    if (typeof navigator === "undefined" || !navigator.storage || !navigator.storage.persist) {
-        return;
-    }
-    navigator.storage.persisted()
-        .then(function(persisted) { return persisted || navigator.storage.persist(); })
-        .catch(function(error) { console.warn("meows: cannot request persistent storage: " + error); });
-})
-// Reads the listing of the defaults folder beside the page: its `index.json`
-// when that is a JSON array, or else the page the server generates for the
-// folder. Hands over an empty listing when neither can be read.
-EM_JS(void, kerfurListMeowDefaults, (const char *folderPath, int limit), {
-    const folder = UTF8ToString(folderPath);
-    const deliver = function(text) {
-        const bytes = new TextEncoder().encode(text || "");
-        const size = Math.min(bytes.length, limit);
-        const target = _kerfurMeowTransferBuffer(size);
-        if (target) {
-            new Uint8Array(wasmMemory.buffer, target, size).set(bytes.subarray(0, size));
-        }
-        _kerfurMeowDefaultsListed(target ? size : 0);
-    };
-    const read = function(url) {
-        return fetch(url, {cache: "no-cache"}).then(function(response) {
-            return response.ok ? response.text() : "";
-        });
-    };
-    const isList = function(text) {
-        try {
-            return Array.isArray(JSON.parse(text));
-        } catch (error) {
-            return false;
-        }
-    };
-    read(folder + "index.json")
-        .then(function(text) { return isList(text) ? text : read(folder); })
-        .then(deliver, function(error) {
-            console.info("meows: no default sounds: " + error);
-            deliver("");
-        });
-})
-
-// Fetches one default sound. A server that answers a missing file with a page
-// sends HTML, which is reported as a failure rather than kept as a sound.
-EM_JS(void, kerfurFetchMeowDefault, (const char *folderPath, const char *namePath, int request, int limit), {
-    const folder = UTF8ToString(folderPath);
-    const name = UTF8ToString(namePath);
-    let reported = false;
-    const finish = function(status, bytes) {
-        if (reported) {
-            return;
-        }
-        reported = true;
-        if (status === 1) {
-            const target = _kerfurMeowTransferBuffer(bytes.length);
-            if (target) {
-                new Uint8Array(wasmMemory.buffer, target, bytes.length).set(bytes);
-            } else if (bytes.length > 0) {
-                status = 0;
-            }
-        }
-        _kerfurMeowDefaultFetched(request, status);
-    };
-    fetch(folder + encodeURIComponent(name), {cache: "no-cache"})
-        .then(function(response) {
-            if (!response.ok) {
-                throw new Error("HTTP " + response.status);
-            }
-            const type = (response.headers.get("Content-Type") || "").toLowerCase();
-            if (type.startsWith("text/html")) {
-                throw new Error("the server sent a page");
-            }
-            if (Number(response.headers.get("Content-Length") || 0) > limit) {
-                finish(2, null);
-                return null;
-            }
-            return response.arrayBuffer();
-        })
-        .then(function(buffer) {
-            if (buffer === null) {
-                return;
-            }
-            if (buffer.byteLength > limit) {
-                finish(2, null);
-                return;
-            }
-            finish(1, new Uint8Array(buffer));
-        })
-        .catch(function(error) {
-            console.warn("meows: cannot fetch the default sound " + name + ": " + error);
-            finish(0, null);
-        });
-})
-// clang-format on
-
-/// Room for `size` bytes from the browser, or null when that is more than a
-/// sound may weigh.
-extern "C" EMSCRIPTEN_KEEPALIVE char *kerfurMeowTransferBuffer(int size)
-{
-    if (size < 0 || size > Kerfur::MeowLibrary::maximumSoundBytes) {
-        Kerfur::meowTransfer.clear();
-        return nullptr;
-    }
-    Kerfur::meowTransfer = QByteArray(size, Qt::Uninitialized);
-    return Kerfur::meowTransfer.data();
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE void kerfurMeowDefaultsListed(int size)
-{
-    QByteArray listing;
-    if (size > 0 && size <= Kerfur::meowTransfer.size()) {
-        listing = Kerfur::meowTransfer.left(size);
-    }
-    Kerfur::meowTransfer.clear();
-    if (Kerfur::meowStorageOwner != nullptr) {
-        QMetaObject::invokeMethod(Kerfur::meowStorageOwner,
-                                  "applyDefaultsListing",
-                                  Qt::QueuedConnection,
-                                  Q_ARG(QByteArray, listing));
-    }
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE void kerfurMeowDefaultFetched(int request, int status)
-{
-    QByteArray data;
-    if (status == 1) {
-        data = Kerfur::meowTransfer;
-    }
-    Kerfur::meowTransfer.clear();
-    if (Kerfur::meowStorageOwner != nullptr) {
-        QMetaObject::invokeMethod(Kerfur::meowStorageOwner,
-                                  "applyDefaultFetched",
-                                  Qt::QueuedConnection,
-                                  Q_ARG(int, request),
-                                  Q_ARG(int, status),
-                                  Q_ARG(QByteArray, data));
-    }
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE void kerfurMeowStorageLoaded(int loaded)
-{
-    if (Kerfur::meowStorageOwner != nullptr) {
-        QMetaObject::invokeMethod(Kerfur::meowStorageOwner,
-                                  "applyStorageLoaded",
-                                  Qt::QueuedConnection,
-                                  Q_ARG(bool, loaded != 0));
-    }
-}
-
-extern "C" EMSCRIPTEN_KEEPALIVE void kerfurMeowStoragePersisted(int persisted)
-{
-    if (Kerfur::meowStorageOwner != nullptr) {
-        QMetaObject::invokeMethod(Kerfur::meowStorageOwner,
-                                  "applyStoragePersisted",
-                                  Qt::QueuedConnection,
-                                  Q_ARG(bool, persisted != 0));
-    }
-}
-
-#endif
-
-namespace Kerfur {
 
 const QStringList &MeowLibrary::suffixes()
 {
@@ -341,49 +110,9 @@ QString MeowLibrary::defaultsRecordName()
     return QStringLiteral("defaults.json");
 }
 
-QStringList MeowLibrary::namesInListing(const QByteArray &listing)
-{
-    QStringList names;
-    QJsonParseError error{};
-    const QJsonDocument document{QJsonDocument::fromJson(listing, &error)};
-    if (error.error == QJsonParseError::NoError && document.isArray()) {
-        // Copy initialization: a braced QJsonArray picks the initializer list
-        // constructor and nests the array one level down.
-        const QJsonArray listed = document.array();
-        for (const QJsonValue &value : listed) {
-            if (value.isString()) {
-                names.append(value.toString());
-            }
-        }
-        return names;
-    }
-
-    // A generated folder page links each file by its name, relative to the
-    // folder. A query or a fragment ends the name: Apache's sort links are
-    // nothing but one.
-    static const QRegularExpression link{QStringLiteral("href\\s*=\\s*[\"']([^\"'?#]*)"),
-                                         QRegularExpression::CaseInsensitiveOption};
-    const QString page{QString::fromUtf8(listing)};
-    QRegularExpressionMatchIterator matches{link.globalMatch(page)};
-    while (matches.hasNext()) {
-        const QString target{decodeCharacterReferences(matches.next().captured(1))};
-        names.append(QUrl::fromPercentEncoding(target.toUtf8()));
-    }
-    return names;
-}
-
 bool MeowLibrary::isPlainSoundName(const QString &name)
 {
-    if (name.isEmpty() || name.size() > maximumNameLength || name.startsWith(QLatin1Char('.'))) {
-        return false;
-    }
-    for (const QChar character : name) {
-        if (character == QLatin1Char('/') || character == QLatin1Char('\\') ||
-            character == QLatin1Char(':') || character.category() == QChar::Other_Control) {
-            return false;
-        }
-    }
-    return suffixes().contains(QFileInfo{name}.suffix().toLower());
+    return isPlainFileName(name, suffixes());
 }
 
 bool MeowLibrary::isDefaultMeowName(const QString &name)
@@ -402,8 +131,7 @@ MeowLibrary::MeowLibrary(const QString &directory, QObject *parent)
 {
 #ifdef Q_OS_WASM
     if (!m_directory.isEmpty()) {
-        meowStorageOwner = this;
-        kerfurMountMeowStorage(m_directory.toUtf8().constData());
+        mountBrowserStorage(this, m_directory, [this](bool loaded) { applyStorageLoaded(loaded); });
         return;
     }
 #endif
@@ -507,7 +235,7 @@ bool MeowLibrary::addData(const QByteArray &data, const QString &fileName)
     refresh();
     persist();
 #ifdef Q_OS_WASM
-    kerfurRequestDurableMeowStorage();
+    requestDurableBrowserStorage();
 #endif
     succeed();
     return true;
@@ -671,7 +399,7 @@ bool MeowLibrary::setAngryData(const QByteArray &data, const QString &fileName)
     refresh();
     persist();
 #ifdef Q_OS_WASM
-    kerfurRequestDurableMeowStorage();
+    requestDurableBrowserStorage();
 #endif
     if (recorded) {
         succeed();
@@ -935,21 +663,23 @@ void MeowLibrary::applyDefaultsListing(const QByteArray &listing)
     if (!names.isEmpty()) {
         qCInfo(meowLog) << "fetching default sounds" << names;
     }
-    const QByteArray folder{defaultsFolder().toUtf8()};
     for (const QString &name : names) {
         const int request{++m_defaultRequest};
         m_pendingDefaults.insert(request, name);
-        kerfurFetchMeowDefault(folder.constData(),
-                               name.toUtf8().constData(),
-                               request,
-                               static_cast<int>(maximumSoundBytes));
+        fetchWebFile(this,
+                     defaultsFolder(),
+                     name,
+                     maximumSoundBytes,
+                     [this, request](WebFetch status, const QByteArray &data) {
+                         applyDefaultFetched(request, status, data);
+                     });
     }
 #else
     Q_UNUSED(listing)
 #endif
 }
 
-void MeowLibrary::applyDefaultFetched(int request, int status, const QByteArray &data)
+void MeowLibrary::applyDefaultFetched(int request, WebFetch status, const QByteArray &data)
 {
     // Still pending while it is stored, so that only the last default to
     // arrive writes the directory.
@@ -958,16 +688,16 @@ void MeowLibrary::applyDefaultFetched(int request, int status, const QByteArray 
         return;
     }
     switch (status) {
-    case DefaultFetched:
+    case WebFetch::Fetched:
         addDefault(name, data);
         break;
-    case DefaultTooLarge:
+    case WebFetch::TooLarge:
         refuseDefault(name,
                       QStringLiteral("%1 is larger than %2 MiB.")
                           .arg(name)
                           .arg(maximumSoundBytes / (1024 * 1024)));
         break;
-    default:
+    case WebFetch::Failed:
         // Offered again on the next visit.
         break;
     }
@@ -1076,8 +806,9 @@ void MeowLibrary::fetchDefaults()
         return;
     }
     m_listingDefaults = true;
-    kerfurListMeowDefaults(defaultsFolder().toUtf8().constData(),
-                           static_cast<int>(maximumListingBytes));
+    listWebFolder(this, defaultsFolder(), maximumListingBytes, [this](const QByteArray &listing) {
+        applyDefaultsListing(listing);
+    });
 #endif
 }
 
@@ -1175,7 +906,9 @@ void MeowLibrary::refresh()
 void MeowLibrary::persist()
 {
 #ifdef Q_OS_WASM
-    kerfurPersistMeowStorage();
+    persistBrowserStorage(this, m_directory, [this](bool persisted) {
+        applyStoragePersisted(persisted);
+    });
 #endif
 }
 

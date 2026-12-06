@@ -74,6 +74,10 @@ QtObject {
     /// LED cells across and down every pixel of the eye picture: 2 makes four
     /// cells of each pixel, 3 makes nine. At least 1.
     property int ledScreenPixelDensity: 1
+    /// `ledScreenPixelDensity` while the screen shows an image in place of the
+    /// face. Every cell then shows its own part of the image, so a higher
+    /// density shows more of its detail.
+    property int ledScreenImagePixelDensity: 4
     /// Height of the dark line between two rows of LED cells, as a fraction
     /// of a cell.
     property real ledScreenRowGap: 0.07

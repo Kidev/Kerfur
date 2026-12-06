@@ -29,6 +29,10 @@ qt_add_qml_module(
             src/voiceplayer.h
             src/meowlibrary.cpp
             src/meowlibrary.h
+            src/imagelibrary.cpp
+            src/imagelibrary.h
+            src/webfolder.cpp
+            src/webfolder.h
             src/browserfile.cpp
             src/browserfile.h
             src/assetsearch.cpp

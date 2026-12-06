@@ -313,6 +313,14 @@ Rectangle {
         angryFileDialog.open();
     }
 
+    function browseImageFile() {
+        if (Images.browserFiles) {
+            Images.browse();
+            return;
+        }
+        imageFileDialog.open();
+    }
+
     // The hands of whoever the eyes are following, and what they are doing.
     // The side is the person's own, so "left" is the hand they would raise if
     // asked to raise their left, whichever side of the mirrored picture it is
@@ -1549,6 +1557,18 @@ Rectangle {
         onAccepted: Meows.setAngryFile(angryFileDialog.selectedFile)
     }
 
+    FileDialog {
+        id: imageFileDialog
+
+        fileMode: FileDialog.OpenFiles
+        nameFilters: ["Images (*.png *.jpg *.jpeg *.webp *.gif *.bmp)"]
+        // Qt Quick for the same reason as identityFileDialog.
+        options: FileDialog.DontUseNativeDialog
+        title: "Choose images"
+
+        onAccepted: Images.addFiles(imageFileDialog.selectedFiles)
+    }
+
     ColorDialog {
         id: glowColorDialog
 
@@ -2680,7 +2700,7 @@ Rectangle {
                 id: behaviourSection
 
                 summary: root.behaviourSummary()
-                summaryColor: Meows.problem !== "" ? root.colorWarn : root.colorDim
+                summaryColor: Meows.problem !== "" || Images.problem !== "" ? root.colorWarn : root.colorDim
                 title: "Behaviour"
                 visible: !Session.light
 
@@ -2832,7 +2852,7 @@ Rectangle {
                 Text {
                     color: root.colorDim
                     font.pixelSize: 9
-                    text: "Hold the left and right buttons on the face for two seconds to make Kerfur angry, and click to calm it. It stays silent while angry until a sound is chosen."
+                    text: "Press the back button (mouse 4) on the face to make Kerfur angry, and click to calm it. It stays silent while angry until a sound is chosen."
                     visible: Meows.angrySound.toString() === ""
                     width: parent.width
                     wrapMode: Text.WordWrap
@@ -2915,6 +2935,132 @@ Rectangle {
                     wrapMode: Text.WordWrap
                 }
 
+                // The pictures the face can show in place of itself (Images).
+                Item {
+                    height: 20
+                    width: parent.width
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: root.colorVoice
+                        font.bold: true
+                        font.pixelSize: 10
+                        text: "Images  " + Images.images.length + "/" + Images.imageLimit
+                    }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+
+                        // Brings back the default images deleted here.
+                        SmallButton {
+                            enabled: Images.ready
+                            label: "Restore defaults"
+                            visible: Images.removedDefaults > 0
+
+                            onClicked: Images.restoreDefaults()
+                        }
+
+                        SmallButton {
+                            enabled: Images.ready && Images.images.length < Images.imageLimit
+                            label: Images.ready ? "Add an image" : "Loading images"
+
+                            onClicked: root.browseImageFile()
+                        }
+                    }
+                }
+
+                Text {
+                    color: root.colorDim
+                    font.pixelSize: 9
+                    text: "P shows an image at random in place of the face, and a click or a touch on the face puts it away."
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
+
+                Repeater {
+                    model: Images.images
+
+                    delegate: Rectangle {
+                        id: imageEntry
+
+                        required property var modelData
+
+                        readonly property bool shown: Images.shown.toString() === imageEntry.modelData.url
+
+                        border.color: imageEntry.shown ? root.colorOk : root.colorLine
+                        border.width: 1
+                        color: root.colorRaised
+                        height: 26
+                        radius: 13
+                        width: parent ? parent.width : 0
+
+                        // Shows the image on the face, or the face again.
+                        MarkButton {
+                            id: imageShowButton
+
+                            anchors.left: parent.left
+                            anchors.leftMargin: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            mark: imageEntry.shown ? "stop" : "play"
+                            tint: root.colorOk
+
+                            onClicked: {
+                                if (imageEntry.shown)
+                                    Images.hide();
+                                else
+                                    Images.show(imageEntry.modelData.url);
+                            }
+                        }
+
+                        Text {
+                            anchors.left: imageShowButton.right
+                            anchors.leftMargin: 8
+                            anchors.right: imageDefaultChip.visible ? imageDefaultChip.left : imageDeleteButton.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: imageEntry.shown ? root.colorOk : root.colorText
+                            elide: Text.ElideMiddle
+                            font.pixelSize: 10
+                            text: imageEntry.modelData.name
+                        }
+
+                        Chip {
+                            id: imageDefaultChip
+
+                            anchors.right: imageDeleteButton.left
+                            anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "default"
+                            tint: root.colorAccent
+                            visible: imageEntry.modelData.isDefault
+                        }
+
+                        DeleteButton {
+                            id: imageDeleteButton
+
+                            action: "Delete"
+                            anchors.right: parent.right
+                            anchors.rightMargin: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            compact: true
+
+                            onConfirmed: Images.remove(imageEntry.modelData.url)
+                        }
+                    }
+                }
+
+                Text {
+                    color: root.colorBad
+                    font.pixelSize: 9
+                    text: Images.problem
+                    visible: Images.problem !== ""
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
+
                 Toggle {
                     checked: KSettings.greetingEnabled
                     label: "Meow at people back after a while"
@@ -2981,7 +3127,7 @@ Rectangle {
             }
 
             Section {
-                summary: KSettings.ledScreenPixelDensity + "x pixel density"
+                summary: KSettings.ledScreenPixelDensity + "x face, " + KSettings.ledScreenImagePixelDensity + "x images"
                 title: "Screen"
 
                 // 2 splits every pixel of the face into four LEDs, 3 into
@@ -2995,6 +3141,18 @@ Rectangle {
                     stepSize: 1
                     to: 8
                     valueText: KSettings.ledScreenPixelDensity + "x"
+                }
+
+                // The same while an image is shown in place of the face. Each
+                // LED then shows its own part of the image.
+                SettingSlider {
+                    decimals: 0
+                    from: 1
+                    label: "Image pixel density"
+                    settingName: "ledScreenImagePixelDensity"
+                    stepSize: 1
+                    to: 8
+                    valueText: KSettings.ledScreenImagePixelDensity + "x"
                 }
 
                 SettingSlider {

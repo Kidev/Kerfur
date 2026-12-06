@@ -484,7 +484,7 @@ private slots:
 
     void readsAJsonListing()
     {
-        const QStringList names{MeowLibrary::namesInListing(
+        const QStringList names{namesInListing(
             QByteArrayLiteral("[\"Meow.wav\", 3, \"purr.mp3\", \"../escape.wav\"]"))};
 
         QCOMPARE(names,
@@ -507,7 +507,7 @@ private slots:
                               "<a href=\"sub/\">sub/</a>"
                               "</body></html>")};
 
-        const QStringList names{MeowLibrary::namesInListing(page)};
+        const QStringList names{namesInListing(page)};
 
         QVERIFY(names.contains(QStringLiteral("Big Meow.wav")));
         QVERIFY(names.contains(QStringLiteral("purr.mp3")));
@@ -526,8 +526,8 @@ private slots:
 
     void readsNothingFromAnEmptyListing()
     {
-        QVERIFY(MeowLibrary::namesInListing(QByteArray{}).isEmpty());
-        QVERIFY(MeowLibrary::namesInListing(QByteArrayLiteral("{\"names\": []}")).isEmpty());
+        QVERIFY(namesInListing(QByteArray{}).isEmpty());
+        QVERIFY(namesInListing(QByteArrayLiteral("{\"names\": []}")).isEmpty());
     }
 
     void takesOnlyPlainSoundNames()

@@ -58,14 +58,19 @@ bool FaceAnimator::play(const QString &name, bool loop)
     for (Montage &montage : m_montages) {
         blendOut(montage, m_rig->montageBlendIn());
     }
-    m_montages.append(Montage{name, clip, 0.0, std::isinf(blendInRate()) ? 1.0 : 0.0, loop, 0.0});
+    m_montages.append(Montage{name, clip, 0.0, std::isinf(blendInRate()) ? 1.0 : 0.0, loop, 0.0, false});
     return true;
 }
 
 void FaceAnimator::stop(const QString &name)
 {
     for (Montage &montage : m_montages) {
-        if (montage.name == name) {
+        if (montage.name != name || montage.fall > 0.0) {
+            continue;
+        }
+        if (montage.weight < 1.0) {
+            montage.stopWhenIn = true;
+        } else {
             blendOut(montage, m_rig == nullptr ? 0.0 : m_rig->montageBlendOut());
         }
     }
@@ -97,6 +102,9 @@ void FaceAnimator::advance(double seconds)
             montage.weight = std::isinf(montage.fall) ? 0.0 : std::max(0.0, montage.weight - montage.fall * seconds);
         } else {
             montage.weight = std::min(1.0, montage.weight + blendInRate() * seconds);
+            if (montage.stopWhenIn && montage.weight >= 1.0) {
+                blendOut(montage, blendOutTime);
+            }
         }
         // An animation that does not loop ends with its timing, blended out
         // or not.
@@ -155,7 +163,7 @@ FacePose FaceAnimator::pose() const
         accumulated += weight;
         FacePose on{m_rig->referencePose()};
         montage.clip->sampleInto(on, montage.time);
-        pose = blended(pose, on, static_cast<float>(weight / accumulated));
+        pose = m_rig->layered(pose, on, static_cast<float>(weight / accumulated));
     }
     return pose;
 }

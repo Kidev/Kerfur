@@ -20,6 +20,9 @@ namespace Kerfur {
 /// the animation. A new one blends the others out as it blends in. While the
 /// animations on top weigh 1 or more together, the base is hidden.
 ///
+/// Blends go through `FaceRig::layered`, so a layer of the face is never
+/// half way between shown and hidden, and no frame leaves a shape empty.
+///
 /// Time only moves through `advance`, so the same calls give the same poses.
 class FaceAnimator
 {
@@ -36,13 +39,16 @@ public:
     /// Starts `name` on top. A looping one plays until `stop`. Returns false,
     /// changing nothing, for an animation the rig lacks.
     bool play(const QString &name, bool loop);
-    /// Blends `name` out from where it is, wherever it was in its timing.
+    /// Blends `name` out from where it is, wherever it was in its timing. One
+    /// still blending in finishes blending in first, so however soon it is
+    /// stopped, its full pose is shown.
     void stop(const QString &name);
 
     void advance(double seconds);
 
     /// The newest animation on top that is not blending out, or an empty
-    /// string.
+    /// string. One stopped while blending in counts until it starts blending
+    /// out.
     QString playing() const;
     /// The animations on top that ended, oldest first, since the previous
     /// call.
@@ -66,6 +72,8 @@ private:
         bool loop{false};
         /// Weight lost per second once blending out; 0 while it is not.
         double fall{0.0};
+        /// Stopped while blending in: it blends out once at full weight.
+        bool stopWhenIn{false};
     };
 
     const FaceRig *m_rig{nullptr};

@@ -27,6 +27,7 @@ kerfur_add_test(identitydirectory KerfurCore)
 kerfur_add_test(identityregistry KerfurCore)
 kerfur_add_test(identitylibrary KerfurCore)
 kerfur_add_test(meowlibrary KerfurCore)
+kerfur_add_test(imagelibrary KerfurCore)
 kerfur_add_test(wavfile KerfurCore)
 kerfur_add_test(capturepermission KerfurCore)
 kerfur_add_test(propertysynchronizer KerfurCore)
@@ -73,6 +74,7 @@ endforeach ()
 
 target_compile_definitions(tst_modelcatalog PRIVATE KERFUR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_compile_definitions(tst_cliplabels PRIVATE KERFUR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+target_compile_definitions(tst_facerig PRIVATE KERFUR_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 
 # The accelerator plugin search, against a plugin that needs no hardware.
 if (CMAKE_SYSTEM_NAME STREQUAL "Linux")

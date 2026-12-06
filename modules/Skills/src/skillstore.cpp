@@ -7,7 +7,7 @@
 #include <QStandardPaths>
 
 #ifdef Q_OS_WASM
-#include <emscripten.h>
+#include "webfolder.h"
 #endif
 
 namespace Kerfur {
@@ -17,60 +17,6 @@ namespace {
 Q_LOGGING_CATEGORY(storeLog, "kerfur.skills.store")
 
 } // namespace
-
-} // namespace Kerfur
-
-#ifdef Q_OS_WASM
-
-// Mounted on IndexedDB and read back once. A write before that read completes
-// would be overwritten by it, which is why nothing reads or writes the store
-// before `opened`.
-EM_JS(void, kerfurMountSkillStore, (const char *path), {
-    const directory = UTF8ToString(path);
-    try {
-        FS.mkdirTree(directory);
-        FS.mount(IDBFS, {}, directory);
-    } catch (error) {
-        console.warn("skills: cannot mount IndexedDB at " + directory + ": " + error);
-        _kerfurSkillStoreLoaded(0);
-        return;
-    }
-    FS.syncfs(true, function(error) {
-        if (error) {
-            console.warn("skills: cannot read IndexedDB: " + error);
-        }
-        _kerfurSkillStoreLoaded(error ? 0 : 1);
-    });
-})
-
-EM_JS(void, kerfurPersistSkillStore, (), {
-    FS.syncfs(false, function(error) {
-        if (error) {
-            console.warn("skills: cannot write IndexedDB: " + error);
-        }
-    });
-})
-
-EM_JS(void, kerfurRequestDurableSkillStore, (), {
-    if (typeof navigator === "undefined" || !navigator.storage || !navigator.storage.persist) {
-        return;
-    }
-    navigator.storage.persisted()
-        .then(function(persisted) { return persisted || navigator.storage.persist(); })
-        .catch(function(error) { console.warn("skills: cannot request persistent storage: " + error); });
-})
-
-extern "C" EMSCRIPTEN_KEEPALIVE void kerfurSkillStoreLoaded(int loaded)
-{
-    QMetaObject::invokeMethod(&Kerfur::SkillStore::instance(),
-                              "applyLoaded",
-                              Qt::QueuedConnection,
-                              Q_ARG(bool, loaded != 0));
-}
-
-#endif
-
-namespace Kerfur {
 
 SkillStore::SkillStore(QObject *parent)
     : QObject{parent}
@@ -96,7 +42,10 @@ void SkillStore::open()
     }
     m_opening = true;
 #ifdef Q_OS_WASM
-    kerfurMountSkillStore(m_directory.toUtf8().constData());
+    // Mounted on IndexedDB and read back once. A write before that read
+    // completes would be overwritten by it, which is why nothing reads or
+    // writes the store before `opened`.
+    mountBrowserStorage(this, m_directory, [this](bool loaded) { applyLoaded(loaded); });
 #else
     QMetaObject::invokeMethod(this, "applyLoaded", Qt::QueuedConnection, Q_ARG(bool, true));
 #endif
@@ -118,7 +67,7 @@ void SkillStore::persist()
 {
 #ifdef Q_OS_WASM
     if (m_open) {
-        kerfurPersistSkillStore();
+        persistBrowserStorage(this, m_directory, {});
     }
 #endif
 }
@@ -126,7 +75,7 @@ void SkillStore::persist()
 void SkillStore::requestDurable()
 {
 #ifdef Q_OS_WASM
-    kerfurRequestDurableSkillStore();
+    requestDurableBrowserStorage();
 #endif
 }
 

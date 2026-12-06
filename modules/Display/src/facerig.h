@@ -173,9 +173,24 @@ public:
     FacePose evaluate(const FacePose &slot, const QVariantMap &inputs,
                       const QHash<int, QVector3D> &offsets) const;
 
+    /// `from` moved `weight` of the way to `to`, as `blended` does, except for
+    /// depth: as soon as `weight` is above 0, every bone sits at the depth it
+    /// has in `to`, and only its place in the picture is blended.
+    ///
+    /// The layers of the eyes are shown and hidden by depth alone, and an
+    /// animation may move two of them in opposite directions, one out of the
+    /// drawn band and one into it. Blended linearly, both would stay outside
+    /// the band for most of the blend, and the eye would be empty. Moved at
+    /// once, one layer replaces the other in a single step. Depth is measured
+    /// along the component space z axis through each parent's reference
+    /// transform: the parents of this face's layers never rotate.
+    FacePose layered(const FacePose &from, const FacePose &to, float weight) const;
+
     /// The triangles of `pose` that are drawn, three corners each, in pixels
     /// of the picture.
     QList<QPointF> draw(const FacePose &pose) const;
+    /// The same, for the triangles with a corner skinned to one of `bones`.
+    QList<QPointF> draw(const FacePose &pose, const QList<int> &bones) const;
 
 private:
     struct Morph
@@ -192,11 +207,20 @@ private:
 
     FaceRig() = default;
 
+    /// `draw`, for every triangle when `bones` is null.
+    QList<QPointF> drawTriangles(const FacePose &pose, const QList<int> *bones) const;
+
     QStringList m_names;
     QList<int> m_parents;
     QList<BoneTransform> m_reference;
     /// The inverse of each bone's reference matrix in component space.
     QList<QMatrix4x4> m_unbind;
+    /// For each bone, the component space depth a translation in its parent's
+    /// space reaches is the dot product with this row.
+    QList<QVector3D> m_depthRows;
+    /// For each bone, the translation in its parent's space that moves it one
+    /// unit along the component space depth axis and nowhere else.
+    QList<QVector3D> m_depthSteps;
 
     QList<QVector3D> m_positions;
     QList<QList<Influence>> m_influences;

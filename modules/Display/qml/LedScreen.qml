@@ -17,6 +17,11 @@ import qml 1.0
 /// its sixteen texels are face (shaders/ledfade.frag), and every cell of a
 /// pixel is lit alike.
 ///
+/// With `trueColour`, every cell is sampled on its own and lit in the average
+/// colour of its part of `source`, so the density sets how much detail the
+/// screen shows, and the glow takes the colours of the cells: the way to show
+/// a picture that is more than a white face.
+///
 /// A cell that the picture lights comes on over `ledScreenFadeIn` and one it
 /// leaves goes dark over `ledScreenFadeOut`. The panel redraws on its own only
 /// while a cell is still on its way.
@@ -66,21 +71,30 @@ Item {
     property Item source: null
     /// Pixels across and down the picture `source` shows.
     property size sourceSize: Qt.size(1, 1)
-    /// Texels captured across and down one pixel of the picture. Keep it equal
-    /// to `supersample` in shaders/ledfade.frag, which counts them.
+    /// Texels captured across and down one sample. Keep it equal to
+    /// `supersample` in shaders/ledfade.frag, which counts them.
     readonly property int supersample: 4
+    /// Samples across and down the picture: one per pixel for the face, whose
+    /// cells of one pixel light alike, and one per cell in `trueColour`.
+    readonly property size sampledCells: root.trueColour ? root.cells : root.pictureCells
+    /// The size `source` is captured at, `supersample` texels across each
+    /// sample. At the largest density this is 4096 texels across.
+    readonly property size captureSize: Qt.size(root.sampledCells.width * root.supersample, root.sampledCells.height * root.supersample)
+    /// Lights every pixel in its own colour rather than in the LED colour.
+    property bool trueColour: false
 
     Component.onCompleted: fadeClock.wake()
     onCellsChanged: fadeClock.wake()
+    onTrueColourChanged: fadeClock.wake()
 
-    // The picture, `supersample` texels across each of its pixels.
+    // The picture, `supersample` texels across each sample.
     ShaderEffectSource {
         id: scaledSource
 
         hideSource: true
         smooth: false
         sourceItem: root.source
-        textureSize: Qt.size(root.pictureCells.width * root.supersample, root.pictureCells.height * root.supersample)
+        textureSize: root.captureSize
     }
 
     // One step of every cell towards the picture, drawn into `shownLevelsSource`.
@@ -90,9 +104,10 @@ Item {
         readonly property real fadeIn: root.ledScreenFadeIn / 1000
         readonly property real fadeOut: root.ledScreenFadeOut / 1000
         property real fadeStep: 0
-        readonly property size pictureCells: root.pictureCells
+        readonly property size pictureCells: root.sampledCells
         readonly property var shownLevels: shownLevelsSource
         readonly property var targetLevels: scaledSource
+        readonly property real trueColour: root.trueColour ? 1 : 0
 
         blending: false
         fragmentShader: '/shaders/ledfade.frag.qsb'
@@ -161,6 +176,7 @@ Item {
         readonly property real ledScreenRowGap: root.ledScreenRowGap
         readonly property real ledScreenStripeGap: root.ledScreenStripeGap
         readonly property real ledScreenWhiteCore: root.ledScreenWhiteCore
+        readonly property real trueColour: root.trueColour ? 1 : 0
 
         anchors.fill: parent
         blending: true
@@ -175,7 +191,8 @@ Item {
         glowBlendMode: root.glowBlendMode
         glowBloom: root.glowBloom
         glowBlurAmount: root.glowBlurAmount
-        glowColor: root.glowColor
+        // A transparent glow colour keeps the colours of the cells.
+        glowColor: root.trueColour ? "transparent" : root.glowColor
         glowMaxBrightness: root.glowMaxBrightness
         source: ledScreenEffect
     }

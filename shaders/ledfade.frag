@@ -8,6 +8,10 @@
 // litTexels of them, as the panel the face comes from does, and stays dark
 // below. Only a texel that is face in part, at an antialiased edge, lights a
 // pixel in part.
+//
+// A picture shown in true colour is sampled once per cell rather than once
+// per pixel. A cell asks for the average colour of its texels, and each of
+// its channels fades on its own.
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -20,8 +24,12 @@ layout(std140, binding = 0) uniform buf {
     // Seconds a full rise and a full fall take; 0 is at once.
     float fadeIn;
     float fadeOut;
-    // Pixels across and down the picture.
+    // Samples across and down the picture: its pixels, or its cells in true
+    // colour.
     vec2 pictureCells;
+    // 1 to light each pixel with its own colour, 0 to light it white by how
+    // much of it is face.
+    float trueColour;
 };
 
 // The picture, supersample texels across and down each of its pixels.
@@ -42,22 +50,29 @@ const float smallestStep = 1.0 / 255.0;
 
 void main()
 {
-    // The picture is white on transparent, premultiplied: its brightest
+    // The face is white on transparent, premultiplied: its brightest
     // channel is how much of a texel is face.
     vec2 pixel = floor(qt_TexCoord0 * pictureCells);
     float faceTexels = 0.0;
+    vec3 colourSum = vec3(0.0);
     for (int j = 0; j < supersample; ++j) {
         for (int i = 0; i < supersample; ++i) {
             vec2 texel = (vec2(float(i), float(j)) + 0.5) / float(supersample);
             vec4 face = texture(targetLevels, (pixel + texel) / pictureCells);
             faceTexels += max(face.r, max(face.g, face.b));
+            colourSum += face.rgb;
         }
     }
-    float target = clamp(faceTexels - (litTexels - 1.0), 0.0, 1.0);
-    float shown = texture(shownLevels, qt_TexCoord0).r;
+    float lit = clamp(faceTexels - (litTexels - 1.0), 0.0, 1.0);
+    vec3 colour = colourSum / float(supersample * supersample);
+    vec3 target = mix(vec3(lit), colour, trueColour);
+    vec3 shown = texture(shownLevels, qt_TexCoord0).rgb;
 
+    // Each channel rises or falls towards its target. A channel already there
+    // takes the rising branch, which leaves it in place.
     float rise = fadeIn > 0.0 ? max(fadeStep / fadeIn, smallestStep) : 1.0;
     float fall = fadeOut > 0.0 ? max(fadeStep / fadeOut, smallestStep) : 1.0;
-    float level = target > shown ? min(target, shown + rise) : max(target, shown - fall);
-    fragColor = vec4(level);
+    vec3 rising = step(shown, target);
+    vec3 level = rising * min(target, shown + rise) + (1.0 - rising) * max(target, shown - fall);
+    fragColor = vec4(level, max(level.r, max(level.g, level.b)));
 }
