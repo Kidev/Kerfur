@@ -21,6 +21,8 @@
 #include <QStandardPaths>
 #include <QVariantMap>
 
+#include <algorithm>
+#include <limits>
 #include <type_traits>
 #include <utility>
 
@@ -71,8 +73,25 @@ QString describeSuffixes()
 constexpr qsizetype maximumNameLength{255};
 
 const QString fileKey{QStringLiteral("file")};
+const QString angryKey{QStringLiteral("angry")};
 const QString removedKey{QStringLiteral("removed")};
 const QString defaultsKey{QStringLiteral("defaults")};
+
+/// `meow_<n>.<suffix>`, capturing the number.
+const QRegularExpression &defaultMeowPattern()
+{
+    static const QRegularExpression pattern{QStringLiteral("^meow_([0-9]+)\\.[^.]+$")};
+    return pattern;
+}
+
+/// The number in a name that passes `isDefaultMeowName`. A number too large
+/// to read sorts last.
+quint64 defaultMeowNumber(const QString &name)
+{
+    bool ok{false};
+    const quint64 number{defaultMeowPattern().match(name).captured(1).toULongLong(&ok)};
+    return ok ? number : std::numeric_limits<quint64>::max();
+}
 
 /// The character references a server writes into a link: the five XML ones
 /// and the apostrophe in both numeric forms.
@@ -314,7 +333,7 @@ const QStringList &MeowLibrary::suffixes()
 
 QString MeowLibrary::defaultsFolder()
 {
-    return QStringLiteral("meows/");
+    return QStringLiteral("assets/sounds/");
 }
 
 QString MeowLibrary::defaultsRecordName()
@@ -365,6 +384,17 @@ bool MeowLibrary::isPlainSoundName(const QString &name)
         }
     }
     return suffixes().contains(QFileInfo{name}.suffix().toLower());
+}
+
+bool MeowLibrary::isDefaultMeowName(const QString &name)
+{
+    return isPlainSoundName(name) && defaultMeowPattern().match(name).hasMatch();
+}
+
+bool MeowLibrary::isDefaultAngryName(const QString &name)
+{
+    static const QRegularExpression pattern{QStringLiteral("^angry\\.[^.]+$")};
+    return isPlainSoundName(name) && pattern.match(name).hasMatch();
 }
 
 MeowLibrary::MeowLibrary(const QString &directory, QObject *parent)
@@ -621,22 +651,59 @@ bool MeowLibrary::setAngryData(const QByteArray &data, const QString &fileName)
     if (!m_ready && !m_directory.isEmpty()) {
         return fail(QStringLiteral("Stored sounds are still loading. Try again in a moment."));
     }
-    if (m_directory.isEmpty()) {
-        return fail(QStringLiteral("This platform offers no writable location for sounds."));
-    }
+    QString stored;
     QString refusal;
-    if (!acceptable(data, fileName, refusal)) {
+    if (!storeAngry(data, fileName, stored, refusal)) {
         return fail(refusal);
+    }
+
+    // A default angry sound replaced by a chosen one is neither offered again
+    // nor counted as deleted.
+    bool replacedDefault{false};
+    for (auto entry{m_defaults.begin()}; entry != m_defaults.end(); ++entry) {
+        if (!entry.value().toObject().value(angryKey).toString().isEmpty()) {
+            entry.value() = QJsonObject{};
+            replacedDefault = true;
+        }
+    }
+    const bool recorded{!replacedDefault || writeRecord()};
+
+    refresh();
+    persist();
+#ifdef Q_OS_WASM
+    kerfurRequestDurableMeowStorage();
+#endif
+    if (recorded) {
+        succeed();
+    }
+    return true;
+}
+
+bool MeowLibrary::storeAngry(const QByteArray &data,
+                             const QString &fileName,
+                             QString &stored,
+                             QString &refusal)
+{
+    const auto refuse = [&refusal](const QString &reason) {
+        refusal = reason;
+        return false;
+    };
+
+    if (m_directory.isEmpty()) {
+        return refuse(QStringLiteral("This platform offers no writable location for sounds."));
+    }
+    if (!acceptable(data, fileName, refusal)) {
+        return false;
     }
     const QString folder{angryDirectory()};
     if (!QDir{}.mkpath(folder)) {
-        return fail(QStringLiteral("%1 could not be created.").arg(folder));
+        return refuse(QStringLiteral("%1 could not be created.").arg(folder));
     }
     const QString name{plainNameFor(fileName)};
     const QString path{QDir{folder}.absoluteFilePath(name)};
     QSaveFile file{path};
     if (!file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit()) {
-        return fail(QStringLiteral("%1 could not be written: %2").arg(path, file.errorString()));
+        return refuse(QStringLiteral("%1 could not be written: %2").arg(path, file.errorString()));
     }
     // One angry sound at a time: whatever else the folder held is replaced.
     const QStringList others{QDir{folder}.entryList(QDir::Files)};
@@ -646,13 +713,7 @@ bool MeowLibrary::setAngryData(const QByteArray &data, const QString &fileName)
         }
     }
     qCInfo(meowLog) << "angry sound" << path;
-
-    refreshAngry();
-    persist();
-#ifdef Q_OS_WASM
-    kerfurRequestDurableMeowStorage();
-#endif
-    succeed();
+    stored = name;
     return true;
 }
 
@@ -684,38 +745,50 @@ bool MeowLibrary::removeAngrySound()
         succeed();
         return true;
     }
+    const QString removedName{m_angrySound.fileName()};
     const QString folder{angryDirectory()};
     const QStringList files{QDir{folder}.entryList(QDir::Files)};
     for (const QString &name : files) {
         if (!QFile::remove(QDir{folder}.absoluteFilePath(name))) {
-            refreshAngry();
+            refresh();
             return fail(QStringLiteral("%1 could not be deleted.").arg(name));
         }
     }
     qCInfo(meowLog) << "removed the angry sound";
-    refreshAngry();
+
+    // A default deleted here is remembered, so that the next visit does not
+    // bring it back.
+    bool wasDefault{false};
+    for (auto entry{m_defaults.begin()}; entry != m_defaults.end(); ++entry) {
+        if (entry.value().toObject().value(angryKey).toString() == removedName) {
+            entry.value() = QJsonObject{{removedKey, true}};
+            wasDefault = true;
+        }
+    }
+    const bool recorded{!wasDefault || writeRecord()};
+
+    refresh();
     persist();
-    succeed();
+    if (recorded) {
+        succeed();
+    }
     return true;
 }
 
-void MeowLibrary::refreshAngry()
+QUrl MeowLibrary::angrySoundOnDisk() const
 {
-    QUrl sound;
     const QString folder{angryDirectory()};
-    if (!folder.isEmpty()) {
-        const QFileInfoList entries{QDir{folder}.entryInfoList(QDir::Files | QDir::Readable, QDir::Name)};
-        for (const QFileInfo &entry : entries) {
-            if (suffixes().contains(entry.suffix().toLower())) {
-                sound = QUrl::fromLocalFile(QDir::cleanPath(entry.absoluteFilePath()));
-                break;
-            }
+    if (folder.isEmpty()) {
+        return {};
+    }
+    const QFileInfoList entries{
+        QDir{folder}.entryInfoList(QDir::Files | QDir::Readable, QDir::Name)};
+    for (const QFileInfo &entry : entries) {
+        if (suffixes().contains(entry.suffix().toLower())) {
+            return QUrl::fromLocalFile(QDir::cleanPath(entry.absoluteFilePath()));
         }
     }
-    if (sound != m_angrySound) {
-        m_angrySound = sound;
-        emit angrySoundChanged();
-    }
+    return {};
 }
 
 QUrl MeowLibrary::pick()
@@ -747,35 +820,58 @@ QUrl MeowLibrary::pick()
 
 QStringList MeowLibrary::defaultsToOffer(const QStringList &listed) const
 {
+    const QStringList recorded{m_defaults.keys()};
+    bool angryOffered{std::any_of(recorded.cbegin(), recorded.cend(), isDefaultAngryName)};
+
     QStringList offered;
+    QString angry;
     for (const QString &name : listed) {
-        if (offered.size() >= maximumSounds) {
-            break;
+        if (m_defaults.contains(name)) {
+            continue;
         }
-        if (isPlainSoundName(name) && !m_defaults.contains(name) && !offered.contains(name)) {
-            offered.append(name);
+        if (isDefaultMeowName(name)) {
+            if (!offered.contains(name)) {
+                offered.append(name);
+            }
+        } else if (!angryOffered && isDefaultAngryName(name)) {
+            angry = name;
+            angryOffered = true;
         }
+    }
+    std::stable_sort(offered.begin(),
+                     offered.end(),
+                     [](const QString &first, const QString &second) {
+                         return defaultMeowNumber(first) < defaultMeowNumber(second);
+                     });
+    if (offered.size() > maximumSounds) {
+        offered.resize(maximumSounds);
+    }
+    if (!angry.isEmpty()) {
+        offered.append(angry);
     }
     return offered;
 }
 
 bool MeowLibrary::addDefault(const QString &name, const QByteArray &data)
 {
-    if (!m_ready || !isPlainSoundName(name) || m_defaults.contains(name)) {
+    const bool angry{isDefaultAngryName(name)};
+    if (!m_ready || (!angry && !isDefaultMeowName(name)) || m_defaults.contains(name)) {
         return false;
     }
     QString stored;
     QString refusal;
-    if (!store(data, name, stored, refusal)) {
-        refuseDefault(name, refusal);
-        return false;
+    if (angry && !m_angrySound.isEmpty()) {
+        refusal = QStringLiteral("Another angry sound is chosen.");
+    } else if (angry ? storeAngry(data, name, stored, refusal)
+                     : store(data, name, stored, refusal)) {
+        m_defaults.insert(name, QJsonObject{{angry ? angryKey : fileKey, stored}});
+        writeRecord();
+        refresh();
+        persistUnlessFetching();
+        return true;
     }
-
-    m_defaults.insert(name, QJsonObject{{fileKey, stored}});
-    writeRecord();
-    refresh();
-    persistUnlessFetching();
-    return true;
+    refuseDefault(name, refusal);
+    return false;
 }
 
 void MeowLibrary::restoreDefaults()
@@ -786,10 +882,15 @@ void MeowLibrary::restoreDefaults()
     }
     const QSet<QString> present{m_paths.cbegin(), m_paths.cend()};
     const QDir directory{m_directory};
+    const QString angryName{m_angrySound.fileName()};
     QJsonObject kept;
     for (auto entry{m_defaults.constBegin()}; entry != m_defaults.constEnd(); ++entry) {
-        const QString file{entry.value().toObject().value(fileKey).toString()};
-        if (!file.isEmpty() && present.contains(QDir::cleanPath(directory.absoluteFilePath(file)))) {
+        const QJsonObject state{entry.value().toObject()};
+        const QString file{state.value(fileKey).toString()};
+        const QString angry{state.value(angryKey).toString()};
+        if ((!file.isEmpty() &&
+             present.contains(QDir::cleanPath(directory.absoluteFilePath(file)))) ||
+            (!angry.isEmpty() && angry == angryName)) {
             kept.insert(entry.key(), entry.value());
         }
     }
@@ -1000,7 +1101,8 @@ void MeowLibrary::succeed()
 
 void MeowLibrary::refresh()
 {
-    refreshAngry();
+    const QUrl angrySound{angrySoundOnDisk()};
+    const QString angryName{angrySound.fileName()};
     QStringList paths;
     if (!m_directory.isEmpty()) {
         const QFileInfoList entries{
@@ -1016,9 +1118,19 @@ void MeowLibrary::refresh()
     // deleted here.
     QSet<QString> defaultFiles;
     int removed{0};
+    bool angryDefault{false};
     const QDir directory{m_directory};
     for (auto entry{m_defaults.constBegin()}; entry != m_defaults.constEnd(); ++entry) {
         const QJsonObject state{entry.value().toObject()};
+        const QString angry{state.value(angryKey).toString()};
+        if (!angry.isEmpty()) {
+            if (angry == angryName) {
+                angryDefault = true;
+            } else {
+                ++removed;
+            }
+            continue;
+        }
         const QString file{state.value(fileKey).toString()};
         const QString path{file.isEmpty() ? QString{}
                                           : QDir::cleanPath(directory.absoluteFilePath(file))};
@@ -1027,6 +1139,11 @@ void MeowLibrary::refresh()
         } else if (state.value(removedKey).toBool() || !path.isEmpty()) {
             ++removed;
         }
+    }
+    if (angrySound != m_angrySound || angryDefault != m_angryIsDefault) {
+        m_angrySound = angrySound;
+        m_angryIsDefault = angryDefault;
+        emit angrySoundChanged();
     }
 
     QVariantList sounds;

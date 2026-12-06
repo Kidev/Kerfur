@@ -497,7 +497,7 @@ private slots:
     {
         // The shapes Apache, nginx and Python's http.server write.
         const QByteArray page{
-            QByteArrayLiteral("<html><body><h1>Index of /Kerfur/meows</h1>"
+            QByteArrayLiteral("<html><body><h1>Index of /Kerfur/assets/sounds</h1>"
                               "<a href=\"?C=N;O=D\">Name</a>"
                               "<a href=\"/Kerfur/\">Parent Directory</a>"
                               "<a href=\"../\">../</a>"
@@ -547,23 +547,50 @@ private slots:
                                                QStringLiteral(".wav")));
     }
 
+    void takesOnlyDefaultNames()
+    {
+        QVERIFY(MeowLibrary::isDefaultMeowName(QStringLiteral("meow_0.mp3")));
+        QVERIFY(MeowLibrary::isDefaultMeowName(QStringLiteral("meow_12.WAV")));
+        QVERIFY(MeowLibrary::isDefaultAngryName(QStringLiteral("angry.flac")));
+
+        QVERIFY(!MeowLibrary::isDefaultMeowName(QStringLiteral("meow_.wav")));
+        QVERIFY(!MeowLibrary::isDefaultMeowName(QStringLiteral("meow_x.wav")));
+        QVERIFY(!MeowLibrary::isDefaultMeowName(QStringLiteral("meow-1.wav")));
+        QVERIFY(!MeowLibrary::isDefaultMeowName(QStringLiteral("Meow_1.wav")));
+        QVERIFY(!MeowLibrary::isDefaultMeowName(QStringLiteral("meow_1.2.wav")));
+        QVERIFY(!MeowLibrary::isDefaultMeowName(QStringLiteral("meow_1.txt")));
+        QVERIFY(!MeowLibrary::isDefaultMeowName(QStringLiteral("angry.wav")));
+        QVERIFY(!MeowLibrary::isDefaultAngryName(QStringLiteral("angry_1.wav")));
+        QVERIFY(!MeowLibrary::isDefaultAngryName(QStringLiteral("angry.txt")));
+        QVERIFY(!MeowLibrary::isDefaultAngryName(QStringLiteral("angry")));
+        QVERIFY(!MeowLibrary::isDefaultAngryName(QStringLiteral("meow_0.wav")));
+    }
+
     void offersEachDefaultOnce()
     {
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         MeowLibrary library{directory.path()};
-        const QStringList listed{QStringLiteral("Meow.wav"),
-                                 QStringLiteral("../escape.wav"),
+        const QStringList listed{QStringLiteral("meow_10.wav"),
+                                 QStringLiteral("../meow_3.wav"),
                                  QStringLiteral("notes.txt"),
-                                 QStringLiteral("Meow.wav"),
-                                 QStringLiteral("purr.mp3")};
+                                 QStringLiteral("angry.ogg"),
+                                 QStringLiteral("meow_10.wav"),
+                                 QStringLiteral("purr.mp3"),
+                                 QStringLiteral("angry.wav"),
+                                 QStringLiteral("meow_2.mp3")};
 
         QCOMPARE(library.defaultsToOffer(listed),
-                 (QStringList{QStringLiteral("Meow.wav"), QStringLiteral("purr.mp3")}));
+                 (QStringList{QStringLiteral("meow_2.mp3"),
+                              QStringLiteral("meow_10.wav"),
+                              QStringLiteral("angry.ogg")}));
 
-        QVERIFY(library.addDefault(QStringLiteral("Meow.wav"), soundBytes(1)));
-        QCOMPARE(library.defaultsToOffer(listed), QStringList{QStringLiteral("purr.mp3")});
-        QVERIFY(!library.addDefault(QStringLiteral("Meow.wav"), soundBytes(2)));
+        QVERIFY(library.addDefault(QStringLiteral("meow_10.wav"), soundBytes(1)));
+        QCOMPARE(library.defaultsToOffer(listed),
+                 (QStringList{QStringLiteral("meow_2.mp3"), QStringLiteral("angry.ogg")}));
+        QVERIFY(!library.addDefault(QStringLiteral("meow_10.wav"), soundBytes(2)));
+        QVERIFY(!library.addDefault(QStringLiteral("purr.mp3"), soundBytes(3)));
+        QCOMPARE(namesOf(library), QStringList{QStringLiteral("meow-10.wav")});
     }
 
     void offersAtMostTheSoundLimit()
@@ -571,12 +598,19 @@ private slots:
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const MeowLibrary library{directory.path()};
-        QStringList listed;
-        for (int index{0}; index < MeowLibrary::maximumSounds + 5; ++index) {
-            listed.append(QStringLiteral("meow-%1.wav").arg(index));
+        QStringList listed{QStringLiteral("angry.wav")};
+        for (qsizetype index{MeowLibrary::maximumSounds + 4}; index >= 0; --index) {
+            listed.append(QStringLiteral("meow_%1.wav").arg(index));
         }
 
-        QCOMPARE(library.defaultsToOffer(listed).size(), MeowLibrary::maximumSounds);
+        const QStringList offered{library.defaultsToOffer(listed)};
+
+        // The lowest numbers, and the angry sound on top of the limit.
+        QCOMPARE(offered.size(), MeowLibrary::maximumSounds + 1);
+        QCOMPARE(offered.first(), QStringLiteral("meow_0.wav"));
+        QCOMPARE(offered.at(MeowLibrary::maximumSounds - 1),
+                 QStringLiteral("meow_%1.wav").arg(MeowLibrary::maximumSounds - 1));
+        QCOMPARE(offered.last(), QStringLiteral("angry.wav"));
     }
 
     void marksAKeptDefault()
@@ -586,11 +620,11 @@ private slots:
         MeowLibrary library{directory.path()};
 
         QVERIFY(library.addData(soundBytes(1), QStringLiteral("mine.wav")));
-        QVERIFY(library.addDefault(QStringLiteral("Big Meow.wav"), soundBytes(2)));
+        QVERIFY(library.addDefault(QStringLiteral("meow_7.wav"), soundBytes(2)));
 
         QCOMPARE(namesOf(library),
-                 (QStringList{QStringLiteral("big-meow.wav"), QStringLiteral("mine.wav")}));
-        QCOMPARE(defaultNamesOf(library), QStringList{QStringLiteral("big-meow.wav")});
+                 (QStringList{QStringLiteral("meow-7.wav"), QStringLiteral("mine.wav")}));
+        QCOMPARE(defaultNamesOf(library), QStringList{QStringLiteral("meow-7.wav")});
         QCOMPARE(library.removedDefaults(), 0);
         QVERIFY(library.problem().isEmpty());
     }
@@ -602,10 +636,10 @@ private slots:
         MeowLibrary library{directory.path()};
         QVERIFY(library.addData(soundBytes(1), QStringLiteral("mine.wav")));
 
-        QVERIFY(!library.addDefault(QStringLiteral("same.wav"), soundBytes(1)));
+        QVERIFY(!library.addDefault(QStringLiteral("meow_3.wav"), soundBytes(1)));
 
         QVERIFY(library.problem().isEmpty());
-        QVERIFY(library.defaultsToOffer({QStringLiteral("same.wav")}).isEmpty());
+        QVERIFY(library.defaultsToOffer({QStringLiteral("meow_3.wav")}).isEmpty());
         QCOMPARE(library.removedDefaults(), 0);
         QCOMPARE(namesOf(library), QStringList{QStringLiteral("mine.wav")});
     }
@@ -616,21 +650,22 @@ private slots:
         QVERIFY(directory.isValid());
         {
             MeowLibrary library{directory.path()};
-            QVERIFY(library.addDefault(QStringLiteral("meow.wav"), soundBytes(1)));
-            QVERIFY(library.addDefault(QStringLiteral("purr.wav"), soundBytes(2)));
+            QVERIFY(library.addDefault(QStringLiteral("meow_0.wav"), soundBytes(1)));
+            QVERIFY(library.addDefault(QStringLiteral("meow_1.wav"), soundBytes(2)));
             QVERIFY(library.addData(soundBytes(3), QStringLiteral("mine.wav")));
 
-            QVERIFY(library.remove(urlNamed(library, QStringLiteral("meow.wav"))));
+            QVERIFY(library.remove(urlNamed(library, QStringLiteral("meow-0.wav"))));
             QCOMPARE(library.removedDefaults(), 1);
         }
 
         const MeowLibrary reopened{directory.path()};
         QCOMPARE(namesOf(reopened),
-                 (QStringList{QStringLiteral("mine.wav"), QStringLiteral("purr.wav")}));
-        QCOMPARE(defaultNamesOf(reopened), QStringList{QStringLiteral("purr.wav")});
+                 (QStringList{QStringLiteral("meow-1.wav"), QStringLiteral("mine.wav")}));
+        QCOMPARE(defaultNamesOf(reopened), QStringList{QStringLiteral("meow-1.wav")});
         QCOMPARE(reopened.removedDefaults(), 1);
-        QVERIFY(reopened.defaultsToOffer({QStringLiteral("meow.wav"), QStringLiteral("purr.wav")})
-                    .isEmpty());
+        QVERIFY(
+            reopened.defaultsToOffer({QStringLiteral("meow_0.wav"), QStringLiteral("meow_1.wav")})
+                .isEmpty());
     }
 
     void keepsAnOwnSoundApartFromADeletedDefault()
@@ -638,12 +673,12 @@ private slots:
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         MeowLibrary library{directory.path()};
-        QVERIFY(library.addDefault(QStringLiteral("meow.wav"), soundBytes(1)));
-        QVERIFY(library.remove(urlNamed(library, QStringLiteral("meow.wav"))));
+        QVERIFY(library.addDefault(QStringLiteral("meow_0.wav"), soundBytes(1)));
+        QVERIFY(library.remove(urlNamed(library, QStringLiteral("meow-0.wav"))));
 
-        QVERIFY(library.addData(soundBytes(2), QStringLiteral("meow.wav")));
+        QVERIFY(library.addData(soundBytes(2), QStringLiteral("meow-0.wav")));
 
-        QCOMPARE(namesOf(library), QStringList{QStringLiteral("meow.wav")});
+        QCOMPARE(namesOf(library), QStringList{QStringLiteral("meow-0.wav")});
         QVERIFY(defaultNamesOf(library).isEmpty());
         QCOMPARE(library.removedDefaults(), 1);
     }
@@ -654,14 +689,14 @@ private slots:
         QVERIFY(directory.isValid());
         {
             MeowLibrary library{directory.path()};
-            QVERIFY(library.addDefault(QStringLiteral("meow.wav"), soundBytes(1)));
+            QVERIFY(library.addDefault(QStringLiteral("meow_0.wav"), soundBytes(1)));
         }
-        QVERIFY(QFile::remove(directory.filePath(QStringLiteral("meow.wav"))));
+        QVERIFY(QFile::remove(directory.filePath(QStringLiteral("meow-0.wav"))));
 
         const MeowLibrary reopened{directory.path()};
 
         QCOMPARE(reopened.removedDefaults(), 1);
-        QVERIFY(reopened.defaultsToOffer({QStringLiteral("meow.wav")}).isEmpty());
+        QVERIFY(reopened.defaultsToOffer({QStringLiteral("meow_0.wav")}).isEmpty());
     }
 
     void restoresDeletedAndRefusedDefaults()
@@ -670,27 +705,27 @@ private slots:
         QVERIFY(directory.isValid());
         MeowLibrary library{directory.path()};
         QVERIFY(library.addData(soundBytes(9), QStringLiteral("mine.wav")));
-        QVERIFY(library.addDefault(QStringLiteral("meow.wav"), soundBytes(1)));
-        QVERIFY(library.addDefault(QStringLiteral("purr.wav"), soundBytes(2)));
-        QVERIFY(!library.addDefault(QStringLiteral("copy.wav"), soundBytes(9)));
-        QVERIFY(library.remove(urlNamed(library, QStringLiteral("meow.wav"))));
-        const QStringList listed{QStringLiteral("meow.wav"),
-                                 QStringLiteral("purr.wav"),
-                                 QStringLiteral("copy.wav")};
+        QVERIFY(library.addDefault(QStringLiteral("meow_0.wav"), soundBytes(1)));
+        QVERIFY(library.addDefault(QStringLiteral("meow_1.wav"), soundBytes(2)));
+        QVERIFY(!library.addDefault(QStringLiteral("meow_2.wav"), soundBytes(9)));
+        QVERIFY(library.remove(urlNamed(library, QStringLiteral("meow-0.wav"))));
+        const QStringList listed{QStringLiteral("meow_0.wav"),
+                                 QStringLiteral("meow_1.wav"),
+                                 QStringLiteral("meow_2.wav")};
         QVERIFY(library.defaultsToOffer(listed).isEmpty());
 
         library.restoreDefaults();
 
         QCOMPARE(library.removedDefaults(), 0);
         QCOMPARE(library.defaultsToOffer(listed),
-                 (QStringList{QStringLiteral("meow.wav"), QStringLiteral("copy.wav")}));
-        QVERIFY(library.addDefault(QStringLiteral("meow.wav"), soundBytes(1)));
+                 (QStringList{QStringLiteral("meow_0.wav"), QStringLiteral("meow_2.wav")}));
+        QVERIFY(library.addDefault(QStringLiteral("meow_0.wav"), soundBytes(1)));
         QCOMPARE(defaultNamesOf(library),
-                 (QStringList{QStringLiteral("meow.wav"), QStringLiteral("purr.wav")}));
+                 (QStringList{QStringLiteral("meow-0.wav"), QStringLiteral("meow-1.wav")}));
 
         // The record on disk says the same after a restart.
         const MeowLibrary reopened{directory.path()};
-        QCOMPARE(reopened.defaultsToOffer(listed), QStringList{QStringLiteral("copy.wav")});
+        QCOMPARE(reopened.defaultsToOffer(listed), QStringList{QStringLiteral("meow_2.wav")});
     }
 
     void ignoresTheRecordAsASound()
@@ -698,10 +733,96 @@ private slots:
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         MeowLibrary library{directory.path()};
-        QVERIFY(library.addDefault(QStringLiteral("meow.wav"), soundBytes(1)));
+        QVERIFY(library.addDefault(QStringLiteral("meow_0.wav"), soundBytes(1)));
 
         QVERIFY(QFileInfo::exists(directory.filePath(MeowLibrary::defaultsRecordName())));
-        QCOMPARE(namesOf(library), QStringList{QStringLiteral("meow.wav")});
+        QCOMPARE(namesOf(library), QStringList{QStringLiteral("meow-0.wav")});
+    }
+
+    void takesTheDefaultAngrySound()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        MeowLibrary library{directory.path()};
+        QSignalSpy changed{&library, &MeowLibrary::angrySoundChanged};
+
+        QVERIFY(library.addDefault(QStringLiteral("angry.wav"), soundBytes(1)));
+
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(library.angrySound(),
+                 QUrl::fromLocalFile(directory.filePath(QStringLiteral("angry/angry.wav"))));
+        QVERIFY(library.angrySoundIsDefault());
+        QVERIFY(library.sounds().isEmpty());
+        QCOMPARE(library.removedDefaults(), 0);
+        // One angry default, whatever else the folder lists.
+        QVERIFY(library.defaultsToOffer({QStringLiteral("angry.mp3")}).isEmpty());
+        QVERIFY(!library.addDefault(QStringLiteral("angry.mp3"), soundBytes(2)));
+        QVERIFY(library.angrySoundIsDefault());
+
+        const MeowLibrary reopened{directory.path()};
+        QVERIFY(reopened.angrySoundIsDefault());
+    }
+
+    void keepsAChosenAngrySoundOverTheDefault()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        MeowLibrary library{directory.path()};
+        QVERIFY(library.setAngryData(soundBytes(1), QStringLiteral("hiss.wav")));
+
+        QVERIFY(!library.addDefault(QStringLiteral("angry.wav"), soundBytes(2)));
+
+        QVERIFY(library.problem().isEmpty());
+        QCOMPARE(library.angrySound(),
+                 QUrl::fromLocalFile(directory.filePath(QStringLiteral("angry/hiss.wav"))));
+        QVERIFY(!library.angrySoundIsDefault());
+        QVERIFY(library.defaultsToOffer({QStringLiteral("angry.wav")}).isEmpty());
+        QCOMPARE(library.removedDefaults(), 0);
+    }
+
+    void remembersADeletedAngryDefault()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        {
+            MeowLibrary library{directory.path()};
+            QVERIFY(library.addDefault(QStringLiteral("angry.wav"), soundBytes(1)));
+
+            QVERIFY(library.removeAngrySound());
+
+            QVERIFY(library.angrySound().isEmpty());
+            QVERIFY(!library.angrySoundIsDefault());
+            QCOMPARE(library.removedDefaults(), 1);
+        }
+
+        MeowLibrary reopened{directory.path()};
+        QCOMPARE(reopened.removedDefaults(), 1);
+        QVERIFY(reopened.defaultsToOffer({QStringLiteral("angry.wav")}).isEmpty());
+
+        reopened.restoreDefaults();
+
+        QCOMPARE(reopened.removedDefaults(), 0);
+        QCOMPARE(reopened.defaultsToOffer({QStringLiteral("angry.wav")}),
+                 QStringList{QStringLiteral("angry.wav")});
+        QVERIFY(reopened.addDefault(QStringLiteral("angry.wav"), soundBytes(1)));
+        QVERIFY(reopened.angrySoundIsDefault());
+    }
+
+    void replacingTheAngryDefaultLeavesItUndeleted()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        MeowLibrary library{directory.path()};
+        QVERIFY(library.addDefault(QStringLiteral("angry.wav"), soundBytes(1)));
+        QSignalSpy changed{&library, &MeowLibrary::angrySoundChanged};
+
+        // The same file name, so only the default flag tells them apart.
+        QVERIFY(library.setAngryData(soundBytes(2), QStringLiteral("angry.wav")));
+
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(!library.angrySoundIsDefault());
+        QCOMPARE(library.removedDefaults(), 0);
+        QVERIFY(library.defaultsToOffer({QStringLiteral("angry.wav")}).isEmpty());
     }
 
     void keepsTheAngrySoundApartFromTheMeows()

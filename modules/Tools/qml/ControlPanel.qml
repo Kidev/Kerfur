@@ -2867,13 +2867,24 @@ Rectangle {
                     Text {
                         anchors.left: angryPlayButton.right
                         anchors.leftMargin: 8
-                        anchors.right: angryDeleteButton.left
+                        anchors.right: angryDefaultChip.visible ? angryDefaultChip.left : angryDeleteButton.left
                         anchors.rightMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         color: angrySound.playing ? root.colorOk : root.colorText
                         elide: Text.ElideMiddle
                         font.pixelSize: 10
                         text: angrySound.url.split("/").pop()
+                    }
+
+                    Chip {
+                        id: angryDefaultChip
+
+                        anchors.right: angryDeleteButton.left
+                        anchors.rightMargin: 6
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "default"
+                        tint: root.colorAccent
+                        visible: Meows.angrySoundIsDefault
                     }
 
                     DeleteButton {

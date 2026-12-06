@@ -29,10 +29,12 @@ namespace Kerfur {
 /// counts from the next start. Meows play them in rounds (see `pick`).
 ///
 /// The web build also takes default sounds from `defaultsFolder()` beside the
-/// page. Each default is copied into the directory once, and the record
-/// (`defaultsRecordName()`) remembers every default offered: kept, deleted
-/// here, or refused. A default deleted here therefore stays deleted on every
-/// later visit, until `restoreDefaults` offers it again.
+/// page: every `meow_<n>` file there is a meow (`isDefaultMeowName`), and an
+/// `angry` file is the angry sound (`isDefaultAngryName`). Each default is
+/// copied into the directory once, and the record (`defaultsRecordName()`)
+/// remembers every default offered: kept, deleted here, or refused. A default
+/// deleted here therefore stays deleted on every later visit, until
+/// `restoreDefaults` offers it again.
 ///
 /// On the web build the directory is an IndexedDB mount. It is read
 /// asynchronously after start up, `ready` stays false until it has been, and
@@ -59,6 +61,8 @@ class MeowLibrary : public QObject
     /// The sound the angry face plays over and over, or an empty URL while
     /// there is none. There is one at most.
     Q_PROPERTY(QUrl angrySound READ angrySound NOTIFY angrySoundChanged)
+    /// True while `angrySound` is the default angry sound kept here.
+    Q_PROPERTY(bool angrySoundIsDefault READ angrySoundIsDefault NOTIFY angrySoundChanged)
     /// The last refusal or failure, cleared by the next call that succeeds.
     Q_PROPERTY(QString problem READ problem NOTIFY problemChanged)
 
@@ -89,6 +93,12 @@ public:
     /// Whether `name` is a plain file name with one of `suffixes()`: no
     /// folder, no leading dot, no control character.
     static bool isPlainSoundName(const QString &name);
+    /// Whether `name` names a default meow: `meow_`, a decimal number and one
+    /// of `suffixes()`, such as `meow_0.mp3`.
+    static bool isDefaultMeowName(const QString &name);
+    /// Whether `name` names the default angry sound: `angry` and one of
+    /// `suffixes()`, such as `angry.wav`.
+    static bool isDefaultAngryName(const QString &name);
 
     /// `directory` is created on the first write. The web build mounts it on
     /// IndexedDB here, which is why the application has one instance.
@@ -108,6 +118,7 @@ public:
     int removedDefaults() const { return m_removedDefaults; }
     int soundLimit() const { return static_cast<int>(maximumSounds); }
     QUrl angrySound() const { return m_angrySound; }
+    bool angrySoundIsDefault() const { return m_angryIsDefault; }
     QString problem() const { return m_problem; }
 
     /// Copies a local sound file into the directory.
@@ -151,15 +162,19 @@ public:
     /// sound added during a round joins it, and a deleted one leaves it.
     Q_INVOKABLE QUrl pick();
 
-    /// The defaults in `listed` still to offer: names that pass
-    /// `isPlainSoundName` and were never offered here, without repeats, in
-    /// listed order, at most `maximumSounds` of them.
+    /// The defaults in `listed` still to offer, none of them offered here
+    /// before: the names that pass `isDefaultMeowName`, without repeats, in
+    /// the order of their numbers, at most `maximumSounds` of them, then the
+    /// first name listed that passes `isDefaultAngryName`, unless an angry
+    /// default was offered here before.
     QStringList defaultsToOffer(const QStringList &listed) const;
 
-    /// Stores the default sound listed as `name`, as `addData` would, and
-    /// records it as offered, kept or refused, so that it is never offered
-    /// again. A refusal is logged and left out of `problem`: nobody asked for
-    /// this sound. False when it was not kept, or was offered before.
+    /// Stores the default sound listed as `name`, a meow as `addData` would or
+    /// the angry sound as `setAngryData` would, and records it as offered,
+    /// kept or refused, so that it is never offered again. An angry default is
+    /// refused while another angry sound is chosen. A refusal is logged and
+    /// left out of `problem`: nobody asked for this sound. False when it was
+    /// not kept, was offered before, or `name` names no default.
     bool addDefault(const QString &name, const QByteArray &data);
 
     /// Forgets every default that is not kept here, deleted or refused, and
@@ -203,11 +218,18 @@ private:
     static QString plainNameFor(const QString &fileName);
     /// The folder of the angry sound, or empty without a directory.
     QString angryDirectory() const;
-    void refreshAngry();
+    /// The angry sound found in `angryDirectory()`, or an empty URL.
+    QUrl angrySoundOnDisk() const;
 
     /// The checks and the write `addData` and `addDefault` share. Fills
     /// `stored` with the file name written, or `refusal` with why nothing was.
     bool store(const QByteArray &data, const QString &fileName, QString &stored, QString &refusal);
+    /// The checks and the write `setAngryData` and `addDefault` share, as for
+    /// `store`. The angry sound written replaces every other.
+    bool storeAngry(const QByteArray &data,
+                    const QString &fileName,
+                    QString &stored,
+                    QString &refusal);
 
     /// The free name `fileName` is stored under, or empty when nothing usable
     /// is left of it.
@@ -240,11 +262,14 @@ private:
     /// The path `pick` returned last.
     QString m_lastPicked;
     /// The defaults record: one entry per default offered, by listed name.
-    /// `{"file": name}` is kept as that file, `{"removed": true}` was deleted
-    /// here, and an empty entry was refused.
+    /// `{"file": name}` is a meow kept as that file, `{"angry": name}` the
+    /// angry sound kept as that file in `angryDirectory()`,
+    /// `{"removed": true}` was deleted here, and an empty entry was refused or
+    /// replaced.
     QJsonObject m_defaults;
     int m_removedDefaults{0};
     QUrl m_angrySound;
+    bool m_angryIsDefault{false};
     QString m_problem;
     bool m_ready{false};
     /// The web build's fetches of defaults: the listing, then each sound by
