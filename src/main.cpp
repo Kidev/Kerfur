@@ -34,6 +34,10 @@
 #include <QSettings>
 #include <QSurfaceFormat>
 
+#ifdef KERFUR_HAS_REMOTE
+#include "remotecontrol.h"
+#endif
+
 #ifdef KERFUR_PERCEPTION_CPU
 #include "session.h"
 #include "visionproducer.h"
@@ -49,6 +53,16 @@ int main(int argc, char *argv[])
     QLoggingCategory::setFilterRules(
         "*.ffmpeg.*=false\n*.multimedia.*=false\n*.warning=true\n*.debug=" %
         QStringLiteral(DEBUG_LOG) % "\nqt.*.debug=false");
+
+#ifdef KERFUR_HAS_REMOTE
+    // `--remote <command>` sends one command to the Kerfur already running
+    // and exits, without a window.
+    if (Kerfur::RemoteControl::isClientCall(argc, argv)) {
+        QCoreApplication client{argc, argv};
+        return Kerfur::RemoteControl::send(QCoreApplication::arguments().mid(2),
+                                           Kerfur::RemoteControl::socketPath());
+    }
+#endif
 
     QGuiApplication app{argc, argv};
     app.setApplicationVersion(QStringLiteral(VERSION_TAG));

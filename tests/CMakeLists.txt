@@ -81,6 +81,7 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(fakeaccelerator MODULE fakeaccelerator.cpp)
     target_include_directories(fakeaccelerator PRIVATE ${CMAKE_SOURCE_DIR}/modules/Core/src)
     kerfur_add_test(accelerator KerfurCore)
+    kerfur_add_test(remotecontrol KerfurCore Qt6::Network)
     add_dependencies(tst_accelerator fakeaccelerator)
     target_compile_definitions(
         tst_accelerator PRIVATE KERFUR_FAKE_ACCELERATOR="$<TARGET_FILE:fakeaccelerator>"

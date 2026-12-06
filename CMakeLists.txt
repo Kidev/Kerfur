@@ -15,6 +15,7 @@ find_package(
                Quick
                Qml
                Concurrent
+               Network
                ShaderTools
                Test
                Multimedia

@@ -31,6 +31,32 @@ Archive to extract:
 
 Started with `--light`, Kerfur loads no model, runs no skill and opens neither the camera nor the microphone. The face, the screen and the glow run as usual, and the panel shows only its Screen and Glow sections. In a browser, add `?light` to the address ([kerfur.kidev.org/?light](https://kerfur.kidev.org/?light)): the page then skips the model download and never reads the copy kept in the browser.
 
+### Remote commands
+On Linux, Kerfur takes commands on the Unix socket `kerfur.sock` in your runtime directory (`$XDG_RUNTIME_DIR`, usually `/run/user/1000`). Each command does what its button or key does on the face:
+
+| Command | Same as |
+|---|---|
+| `meow` | a left click or a touch |
+| `wink [seconds]` | holding the right button (1 second by default, 60 at most) |
+| `greet` | the middle button |
+| `angry` | the back button (mouse 4) |
+| `anim` | the forward button (mouse 5) |
+| `image` | the P key |
+| `help` | lists the commands |
+
+As with a click, a command sent while the face is angry or shows an image only calms the face or puts the image away.
+
+The socket accepts connections only from the user Kerfur runs as, on the same computer. To send a command from another computer, log in to Kerfur's computer with ssh as that user. Started with `--remote` as its first argument, the Kerfur executable sends the rest of its command line as one command, prints the reply and exits:
+```console
+kidev:~$ ssh kidev@kerfur /opt/Kerfur/Kerfur/Kerfur --remote wink 3
+```
+
+The exit status is 0 when Kerfur ran the command, 1 when it refused it, and 2 when no Kerfur answered. Any program that writes to a Unix socket works too. Send one command per line, and Kerfur answers each with `ok`, or with `error:` and the reason:
+```console
+kidev:~$ echo meow | socat - UNIX-CONNECT:$XDG_RUNTIME_DIR/kerfur.sock
+ok
+```
+
 ## Building
 ### Requirements
 - Qt 6.12.0 or newer

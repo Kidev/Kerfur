@@ -48,6 +48,36 @@ Window {
         onActivated: Images.showRandom()
     }
 
+    // Commands sent to `Remote`'s socket, each doing what its button or key
+    // does.
+    Connections {
+        function onAngryRequested() {
+            face.press(Qt.BackButton);
+        }
+
+        function onAnimRequested() {
+            face.press(Qt.ForwardButton);
+        }
+
+        function onGreetRequested() {
+            face.press(Qt.MiddleButton);
+        }
+
+        function onImageRequested() {
+            Images.showRandom();
+        }
+
+        function onMeowRequested() {
+            face.press(Qt.LeftButton);
+        }
+
+        function onWinkRequested(seconds) {
+            face.winkFor(seconds);
+        }
+
+        target: Remote
+    }
+
     Face {
         id: face
 

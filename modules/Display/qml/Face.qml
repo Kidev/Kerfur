@@ -215,6 +215,39 @@ Item {
         return true;
     }
 
+    // What a press of `button` does, from the mouse or from `Remote`. The
+    // left button meows like a touch, the middle one shows the pleasing face
+    // of a greeting, the right one starts a wink, the back button (mouse 4)
+    // turns the face angry, and the forward button (mouse 5) plays the rig's
+    // `anim` clip. A press that ends the angry face or a shown picture does
+    // nothing else, and returns false.
+    function press(button) {
+        if (root.dismiss()) {
+            return false;
+        }
+        if (button === Qt.BackButton) {
+            root.becomeAngry();
+        } else if (button === Qt.ForwardButton) {
+            root.playAnim();
+        } else if (button === Qt.RightButton) {
+            root.startWinking();
+        } else if (button === Qt.MiddleButton) {
+            root.greet();
+        } else {
+            root.meow();
+        }
+        return true;
+    }
+
+    // The right button held for `seconds`. A wink already showing lasts
+    // until `seconds` from now instead.
+    function winkFor(seconds) {
+        if (root.isWinking || root.press(Qt.RightButton)) {
+            winkTimer.interval = Math.round(seconds * 1000);
+            winkTimer.restart();
+        }
+    }
+
     visible: true
 
     Behavior on angerLevel {
@@ -638,6 +671,19 @@ Item {
         onTriggered: root.held()
     }
 
+    // Ends a wink from `winkFor`, unless the right button now holds it.
+    Timer {
+        id: winkTimer
+
+        repeat: false
+
+        onTriggered: {
+            if (!(gazeArea.pressedButtons & Qt.RightButton)) {
+                root.stopWinking();
+            }
+        }
+    }
+
     // A touch calms an angry face and puts away a shown picture, and meows
     // otherwise.
     MultiPointTouchArea {
@@ -656,12 +702,9 @@ Item {
         onReleased: holdTimer.stop()
     }
 
-    // The pupils follow the pointer while no one is being followed. The left
-    // button meows like a touch, the middle one shows the pleasing face of a
-    // greeting, the right one winks for as long as it is held, the back
-    // button (mouse 4) turns the face angry, and the forward button (mouse 5)
-    // plays the rig's `anim` clip. Any press calms an angry face and puts
-    // away a shown picture.
+    // The pupils follow the pointer while no one is being followed. A press
+    // does what `press` says, and the right button winks for as long as it
+    // is held.
     MouseArea {
         id: gazeArea
 
@@ -697,21 +740,13 @@ Item {
         }
         onPressed: mouse => {
             mouse.accepted = true;
-            if (root.dismiss()) {
+            if (!root.press(mouse.button)) {
                 return;
             }
-            if (mouse.button === Qt.BackButton) {
-                holdTimer.stop();
-                root.becomeAngry();
-            } else if (mouse.button === Qt.ForwardButton) {
-                root.playAnim();
-            } else if (mouse.button === Qt.RightButton) {
-                root.startWinking();
-            } else if (mouse.button === Qt.MiddleButton) {
-                root.greet();
-            } else {
-                root.meow();
+            if (mouse.button === Qt.LeftButton) {
                 holdTimer.restart();
+            } else if (mouse.button === Qt.BackButton) {
+                holdTimer.stop();
             }
         }
         onReleased: mouse => {

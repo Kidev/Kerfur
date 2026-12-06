@@ -60,6 +60,8 @@ qt_add_qml_module(
             src/absenceclock.h
             src/greeter.cpp
             src/greeter.h
+            src/remotecontrol.cpp
+            src/remotecontrol.h
 )
 
 target_link_libraries(${CORE_MODULE} PUBLIC Qt6::Core Qt6::Gui Qt6::Qml)
@@ -67,6 +69,13 @@ target_link_libraries(${CORE_MODULE} PUBLIC Qt6::Core Qt6::Gui Qt6::Qml)
 # VoicePlayer plays through the browser on the web build.
 if (NOT EMSCRIPTEN)
     target_link_libraries(${CORE_MODULE} PRIVATE Qt6::Multimedia)
+endif ()
+
+# Remote commands listen on a Unix socket. PUBLIC so that the executable sees
+# the definition and offers its client option.
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(${CORE_MODULE} PRIVATE Qt6::Network)
+    target_compile_definitions(${CORE_MODULE} PUBLIC KERFUR_HAS_REMOTE)
 endif ()
 
 # The browser's file picker is Qt's private QWasmLocalFileAccess.
