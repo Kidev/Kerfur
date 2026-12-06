@@ -5,8 +5,8 @@
 // its own channel of the face colour, so the colour is something the eye
 // mixes rather than something any one stripe has. A thin dark line separates
 // two stripes, and another separates two rows of cells. Cells cover the whole
-// item, unlit outside the picture; the strip narrower than a cell left at
-// each edge stays dark.
+// item, unlit outside the picture, and the cells an edge of the item cuts
+// through are drawn in part.
 
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -20,9 +20,6 @@ layout(std140, binding = 0) uniform buf {
     vec4 faceRect;
     // Cells across and down the picture: the size of cellLevels.
     vec2 faceCells;
-    // The cells drawn on the item, as the first column and row and the number
-    // of each, counted in cells from the picture's top left cell.
-    vec4 ledCells;
     // What a fully lit cell adds up to.
     vec4 ledScreenLedColor;
     // Cell pitch, in item pixels.
@@ -42,17 +39,11 @@ layout(std140, binding = 0) uniform buf {
 // One texel per cell: how lit the cell is, in the red channel.
 layout(binding = 1) uniform sampler2D cellLevels;
 
-// 1 for a cell from `first` up to, but not including, `end`, 0 otherwise.
-float inCells(vec2 cell, vec2 first, vec2 end)
-{
-    vec2 inside = step(first, cell) * (vec2(1.0) - step(end, cell));
-    return inside.x * inside.y;
-}
-
 // 1 for a cell of the picture, 0 for one outside it.
 float inPicture(vec2 cell)
 {
-    return inCells(cell, vec2(0.0), faceCells);
+    vec2 inside = step(vec2(0.0), cell) * (vec2(1.0) - step(faceCells, cell));
+    return inside.x * inside.y;
 }
 
 // The light a cell of the picture puts out. The texture is read for every
@@ -98,11 +89,10 @@ void main()
         float down = (clamp(high.y - row, rowStart, rowEnd) - clamp(low.y - row, rowStart, rowEnd)) / footprint;
         for (int i = 0; i < 2; ++i) {
             vec2 cell = vec2(first.x + float(i), row);
-            float drawn = inCells(cell, ledCells.xy, ledCells.xy + ledCells.zw);
             vec3 stripes = (clamp(vec3(high.x - cell.x), stripeStart, stripeEnd)
                             - clamp(vec3(low.x - cell.x), stripeStart, stripeEnd)) / footprint;
             // Reordered from blue, green, red to the channels' order.
-            vec3 share = stripes.zyx * (down * drawn);
+            vec3 share = stripes.zyx * down;
             vec3 emitted = cellEmission(cell);
             color += share * emitted
                      + vec3(dot(share, vec3(ledScreenOffLevel) + ledScreenWhiteCore * emitted * emitted));

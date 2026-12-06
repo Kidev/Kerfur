@@ -67,9 +67,7 @@ KSettingsValues {
     property Settings shader: Settings {
         id: settingsShader
 
-        property alias autoPaddingEnabled: root.autoPaddingEnabled
         property alias blurMultiplier: root.blurMultiplier
-        property alias eyeMovementRange: root.eyeMovementRange
         property alias faceTrackingDebug: root.faceTrackingDebug
         property alias faceTrackingEnabled: root.faceTrackingEnabled
         property alias glowBlendMode: root.glowBlendMode
@@ -86,10 +84,6 @@ KSettingsValues {
         property alias ledScreenStripeGap: root.ledScreenStripeGap
         property alias ledScreenWhiteCore: root.ledScreenWhiteCore
         property alias leftRightAngle: root.leftRightAngle
-        property alias maskSpreadAtMax: root.maskSpreadAtMax
-        property alias maskSpreadAtMin: root.maskSpreadAtMin
-        property alias maskThresholdMax: root.maskThresholdMax
-        property alias maskThresholdMin: root.maskThresholdMin
         property alias showControls: root.showControls
         property alias upDownAngle: root.upDownAngle
 

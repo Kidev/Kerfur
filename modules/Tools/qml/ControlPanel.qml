@@ -296,6 +296,23 @@ Rectangle {
         identityFileDialog.open();
     }
 
+    // As browseIdentityFile: the browser's own picker on the web build.
+    function browseMeowFile() {
+        if (Meows.browserFiles) {
+            Meows.browse();
+            return;
+        }
+        meowFileDialog.open();
+    }
+
+    function browseAngryFile() {
+        if (Meows.browserFiles) {
+            Meows.browseAngry();
+            return;
+        }
+        angryFileDialog.open();
+    }
+
     // The hands of whoever the eyes are following, and what they are doing.
     // The side is the person's own, so "left" is the hand they would raise if
     // asked to raise their left, whichever side of the mirrored picture it is
@@ -320,9 +337,11 @@ Rectangle {
     }
 
     function behaviourSummary() {
+        const count = Meows.sounds.length;
+        const meows = count === 0 ? "no meow sound" : count + " meow" + (count === 1 ? "" : "s");
         if (!KSettings.greetingEnabled)
-            return "greetings off";
-        return "greets after " + KSettings.greetAfterHours.toFixed(1) + " h away";
+            return "greetings off, " + meows;
+        return "greets after " + KSettings.greetAfterHours.toFixed(1) + " h away, " + meows;
     }
 
     function visionSummary() {
@@ -1506,6 +1525,30 @@ Rectangle {
         }
     }
 
+    FileDialog {
+        id: meowFileDialog
+
+        fileMode: FileDialog.OpenFiles
+        nameFilters: ["Sounds (*.wav *.mp3 *.flac *.ogg *.m4a)"]
+        // Qt Quick for the same reason as identityFileDialog.
+        options: FileDialog.DontUseNativeDialog
+        title: "Choose meow sounds"
+
+        onAccepted: Meows.addFiles(meowFileDialog.selectedFiles)
+    }
+
+    FileDialog {
+        id: angryFileDialog
+
+        fileMode: FileDialog.OpenFile
+        nameFilters: ["Sounds (*.wav *.mp3 *.flac *.ogg *.m4a)"]
+        // Qt Quick for the same reason as identityFileDialog.
+        options: FileDialog.DontUseNativeDialog
+        title: "Choose the angry sound"
+
+        onAccepted: Meows.setAngryFile(angryFileDialog.selectedFile)
+    }
+
     ColorDialog {
         id: glowColorDialog
 
@@ -1524,6 +1567,11 @@ Rectangle {
     // Plays back an enrolled recording from the People section.
     VoicePlayer {
         id: voicePlayer
+    }
+
+    // Plays back a meow sound from the Behaviour section.
+    VoicePlayer {
+        id: meowPreview
     }
 
     Component {
@@ -2013,14 +2061,6 @@ Rectangle {
                     label: "Tracking smoothing"
                     settingName: "trackingSmoothing"
                     to: 0.95
-                }
-
-                SettingSlider {
-                    decimals: 1
-                    from: 0.1
-                    label: "Eye movement range"
-                    settingName: "eyeMovementRange"
-                    to: 3.0
                 }
 
                 // Where the camera is. The distances drawn on the preview and
@@ -2634,12 +2674,235 @@ Rectangle {
                 }
             }
 
-            // What Kerfur does on its own: greeting people who come back, and
-            // where it looks once nobody is left to follow.
+            // What Kerfur does on its own: meowing, greeting people who come
+            // back, and where it looks once nobody is left to follow.
             Section {
+                id: behaviourSection
+
                 summary: root.behaviourSummary()
+                summaryColor: Meows.problem !== "" ? root.colorWarn : root.colorDim
                 title: "Behaviour"
                 visible: !Session.light
+
+                onExpandedChanged: {
+                    if (!behaviourSection.expanded)
+                        meowPreview.stop();
+                }
+
+                // The sounds meows play, every one once a round (Meows.pick).
+                Item {
+                    height: 20
+                    width: parent.width
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: root.colorVoice
+                        font.bold: true
+                        font.pixelSize: 10
+                        text: "Meow sounds  " + Meows.sounds.length + "/" + Meows.soundLimit
+                    }
+
+                    Row {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 6
+
+                        // Brings back the default sounds deleted here.
+                        SmallButton {
+                            enabled: Meows.ready
+                            label: "Restore defaults"
+                            visible: Meows.removedDefaults > 0
+
+                            onClicked: Meows.restoreDefaults()
+                        }
+
+                        SmallButton {
+                            enabled: Meows.ready && Meows.sounds.length < Meows.soundLimit
+                            label: Meows.ready ? "Add a sound" : "Loading sounds"
+
+                            onClicked: root.browseMeowFile()
+                        }
+                    }
+                }
+
+                Text {
+                    color: root.colorDim
+                    font.pixelSize: 9
+                    text: "Kerfur meows in silence until a sound is added. With several, each meow plays one at random."
+                    visible: Meows.sounds.length === 0
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
+
+                Repeater {
+                    model: Meows.sounds
+
+                    delegate: Rectangle {
+                        id: meowSound
+
+                        required property var modelData
+
+                        readonly property bool playing: meowPreview.playing.toString() === meowSound.modelData.url
+
+                        border.color: meowSound.playing ? root.colorOk : root.colorLine
+                        border.width: 1
+                        color: root.colorRaised
+                        height: 26
+                        radius: 13
+                        width: parent ? parent.width : 0
+
+                        MarkButton {
+                            id: meowPlayButton
+
+                            anchors.left: parent.left
+                            anchors.leftMargin: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            mark: meowSound.playing ? "stop" : "play"
+                            tint: root.colorOk
+
+                            onClicked: meowPreview.toggle(meowSound.modelData.url)
+                        }
+
+                        Text {
+                            anchors.left: meowPlayButton.right
+                            anchors.leftMargin: 8
+                            anchors.right: defaultChip.visible ? defaultChip.left : meowDeleteButton.left
+                            anchors.rightMargin: 8
+                            anchors.verticalCenter: parent.verticalCenter
+                            color: meowSound.playing ? root.colorOk : root.colorText
+                            elide: Text.ElideMiddle
+                            font.pixelSize: 10
+                            text: meowSound.modelData.name
+                        }
+
+                        Chip {
+                            id: defaultChip
+
+                            anchors.right: meowDeleteButton.left
+                            anchors.rightMargin: 6
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: "default"
+                            tint: root.colorAccent
+                            visible: meowSound.modelData.isDefault
+                        }
+
+                        DeleteButton {
+                            id: meowDeleteButton
+
+                            action: "Delete"
+                            anchors.right: parent.right
+                            anchors.rightMargin: 3
+                            anchors.verticalCenter: parent.verticalCenter
+                            compact: true
+
+                            onConfirmed: {
+                                if (meowSound.playing)
+                                    meowPreview.stop();
+                                Meows.remove(meowSound.modelData.url);
+                            }
+                        }
+                    }
+                }
+
+                // The sound the angry face plays over and over (Meows.angrySound).
+                Item {
+                    height: 20
+                    width: parent.width
+
+                    Text {
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: root.colorVoice
+                        font.bold: true
+                        font.pixelSize: 10
+                        text: "Angry sound"
+                    }
+
+                    SmallButton {
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        enabled: Meows.ready
+                        label: !Meows.ready ? "Loading sounds" : Meows.angrySound.toString() === "" ? "Choose a sound" : "Replace"
+
+                        onClicked: root.browseAngryFile()
+                    }
+                }
+
+                Text {
+                    color: root.colorDim
+                    font.pixelSize: 9
+                    text: "Hold the left and right buttons on the face for two seconds to make Kerfur angry, and click to calm it. It stays silent while angry until a sound is chosen."
+                    visible: Meows.angrySound.toString() === ""
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
+
+                Rectangle {
+                    id: angrySound
+
+                    readonly property string url: Meows.angrySound.toString()
+                    readonly property bool playing: angrySound.url !== "" && meowPreview.playing.toString() === angrySound.url
+
+                    border.color: angrySound.playing ? root.colorOk : root.colorLine
+                    border.width: 1
+                    color: root.colorRaised
+                    height: 26
+                    radius: 13
+                    visible: angrySound.url !== ""
+                    width: parent.width
+
+                    MarkButton {
+                        id: angryPlayButton
+
+                        anchors.left: parent.left
+                        anchors.leftMargin: 3
+                        anchors.verticalCenter: parent.verticalCenter
+                        mark: angrySound.playing ? "stop" : "play"
+                        tint: root.colorOk
+
+                        onClicked: meowPreview.toggle(Meows.angrySound)
+                    }
+
+                    Text {
+                        anchors.left: angryPlayButton.right
+                        anchors.leftMargin: 8
+                        anchors.right: angryDeleteButton.left
+                        anchors.rightMargin: 8
+                        anchors.verticalCenter: parent.verticalCenter
+                        color: angrySound.playing ? root.colorOk : root.colorText
+                        elide: Text.ElideMiddle
+                        font.pixelSize: 10
+                        text: angrySound.url.split("/").pop()
+                    }
+
+                    DeleteButton {
+                        id: angryDeleteButton
+
+                        action: "Delete"
+                        anchors.right: parent.right
+                        anchors.rightMargin: 3
+                        anchors.verticalCenter: parent.verticalCenter
+                        compact: true
+
+                        onConfirmed: {
+                            if (angrySound.playing)
+                                meowPreview.stop();
+                            Meows.removeAngrySound();
+                        }
+                    }
+                }
+
+                Text {
+                    id: meowProblem
+
+                    color: root.colorBad
+                    font.pixelSize: 9
+                    text: Meows.problem !== "" ? Meows.problem : meowPreview.problem
+                    visible: meowProblem.text !== ""
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
 
                 Toggle {
                     checked: KSettings.greetingEnabled
@@ -2795,34 +3058,6 @@ Rectangle {
                     label: "Left / right angle"
                     settingName: "leftRightAngle"
                     to: 180
-                }
-
-                SettingSlider {
-                    from: 0.0
-                    label: "Spread at minimum"
-                    settingName: "maskSpreadAtMin"
-                    to: 1.0
-                }
-
-                SettingSlider {
-                    from: 0.0
-                    label: "Spread at maximum"
-                    settingName: "maskSpreadAtMax"
-                    to: 1.0
-                }
-
-                SettingSlider {
-                    from: 0.0
-                    label: "Threshold minimum"
-                    settingName: "maskThresholdMin"
-                    to: 1.0
-                }
-
-                SettingSlider {
-                    from: 0.0
-                    label: "Threshold maximum"
-                    settingName: "maskThresholdMax"
-                    to: 1.0
                 }
             }
 

@@ -25,14 +25,9 @@
 #include <utility>
 
 #ifdef Q_OS_WASM
-#include <QtGui/private/qwasmlocalfileaccess_p.h>
+#include "browserfile.h"
 
 #include <emscripten.h>
-
-#include <cstdint>
-#include <functional>
-#include <memory>
-#include <string>
 #endif
 
 namespace Kerfur {
@@ -96,42 +91,6 @@ QString localPath(const QUrl &file)
 /// mount is started, because a mount that fails reports synchronously, from
 /// inside the constructor, where `instance()` is not yet safe to call.
 IdentityLibrary *storageOwner{nullptr};
-
-/// The browser's file picker, then `done` with the chosen file's name and
-/// bytes, or with an empty name when the picker was cancelled.
-///
-/// The call `QFileDialog::getOpenFileContent` makes on the web, made directly:
-/// the dialog class is the only thing this build needs from Qt Widgets, and
-/// linking it brings in most of the module.
-void openLocalFile(const QString &nameFilter,
-                   std::function<void(const QString &, const QByteArray &)> done)
-{
-    struct Pending
-    {
-        QString name;
-        QByteArray content;
-        std::function<void(const QString &, const QByteArray &)> done;
-    };
-    const auto pending{std::make_shared<Pending>()};
-    pending->done = std::move(done);
-
-    QWasmLocalFileAccess::openFile(
-        nameFilter.toStdString(),
-        [pending](bool fileSelected) {
-            if (!fileSelected) {
-                pending->done(QString{}, QByteArray{});
-            }
-        },
-        [pending](std::uint64_t size, const std::string &name) -> char * {
-            if (size > static_cast<std::uint64_t>(QByteArray::maxSize())) {
-                return nullptr;
-            }
-            pending->name = QString::fromStdString(name);
-            pending->content.resize(static_cast<qsizetype>(size));
-            return pending->content.data();
-        },
-        [pending]() { pending->done(pending->name, pending->content); });
-}
 #endif
 
 } // namespace
@@ -503,13 +462,13 @@ bool IdentityLibrary::stageVoiceSamples(const std::vector<float> &samples,
 void IdentityLibrary::browseFace()
 {
 #ifdef Q_OS_WASM
-    openLocalFile(QStringLiteral("Pictures (*.png *.jpg *.jpeg *.bmp)"),
-                  [this](const QString &fileName, const QByteArray &content) {
-                      // An empty name is a cancelled dialog.
-                      if (!fileName.isEmpty()) {
-                          stageFaceData(content, QFileInfo{fileName}.fileName());
-                      }
-                  });
+    openBrowserFile(QStringLiteral("Pictures (*.png *.jpg *.jpeg *.bmp)"),
+                    [this](const QString &fileName, const QByteArray &content) {
+                        // An empty name is a cancelled dialog.
+                        if (!fileName.isEmpty()) {
+                            stageFaceData(content, QFileInfo{fileName}.fileName());
+                        }
+                    });
 #else
     fail(QStringLiteral("Choose the picture with the file dialog."));
 #endif
@@ -518,7 +477,7 @@ void IdentityLibrary::browseFace()
 void IdentityLibrary::browseVoice()
 {
 #ifdef Q_OS_WASM
-    openLocalFile(
+    openBrowserFile(
         QStringLiteral("Recordings (*.wav *.mp3 *.flac *.ogg *.m4a)"),
         [this](const QString &fileName, const QByteArray &content) {
             if (!fileName.isEmpty()) {

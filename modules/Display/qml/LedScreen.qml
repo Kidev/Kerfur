@@ -5,11 +5,17 @@ import qml 1.0
 /// The face drawn as an LED panel: the screen fills this item, and `source` is
 /// lit on it at `pictureRect`, which the caller lays `source` over.
 ///
-/// Every pixel of the picture is `ledScreenPixelDensity` cells across and as
-/// many down. A cell is the largest whole number of device pixels that fits
-/// all of them on the screen, and the picture is centred. Unlit cells repeat
-/// from the picture out to the edges of the item, and the strip narrower than
-/// a cell left at each edge stays dark.
+/// The picture is `sourceSize` pixels, and every one of them is
+/// `ledScreenPixelDensity` cells across and as many down. The picture is as
+/// large as the item allows with square cells, and centred: on a screen wider
+/// than the picture it fills the height, and the other way round. The cell
+/// pitch need not be a whole number of device pixels; each device pixel is
+/// filtered over the cells it covers. Unlit cells repeat from the picture out
+/// to every edge of the item, and a cell an edge cuts through is drawn in
+/// part. The picture itself is never stretched: `source` is captured at
+/// `supersample` texels per picture pixel, a pixel lights fully once three of
+/// its sixteen texels are face (shaders/ledfade.frag), and every cell of a
+/// pixel is lit alike.
 ///
 /// A cell that the picture lights comes on over `ledScreenFadeIn` and one it
 /// leaves goes dark over `ledScreenFadeOut`. The panel redraws on its own only
@@ -33,18 +39,6 @@ Item {
     /// The largest a pixel of the picture can be drawn with the whole picture
     /// on the item, in item pixels.
     readonly property real largestPixel: Math.min(root.width / root.pictureCells.width, root.height / root.pictureCells.height)
-    /// The cells drawn on the item: the first column and row, and the number
-    /// of each, counted in cells from the picture's top left cell. Only whole
-    /// cells are drawn.
-    readonly property rect ledCells: {
-        // Absorbs rounding, so a cell that ends exactly on an edge is kept.
-        const slack = 0.001;
-        const left = Math.floor(root.pictureRect.x / root.pitch + slack);
-        const top = Math.floor(root.pictureRect.y / root.pitch + slack);
-        const right = Math.floor((root.width - root.pictureRect.x) / root.pitch + slack);
-        const bottom = Math.floor((root.height - root.pictureRect.y) / root.pitch + slack);
-        return Qt.rect(-left, -top, Math.max(0, left + right), Math.max(0, top + bottom));
-    }
     /// Milliseconds a cell takes to come on fully from dark; 0 is at once.
     property int ledScreenFadeIn: KSettings.ledScreenFadeIn
     /// Milliseconds a cell takes to go dark from fully lit; 0 is at once.
@@ -60,37 +54,33 @@ Item {
     property real ledScreenStripeGap: KSettings.ledScreenStripeGap
     /// How far a bright stripe washes towards white at its core, from 0 to 1.
     property real ledScreenWhiteCore: KSettings.ledScreenWhiteCore
-    /// One cell, in pixels of the picture `source` shows. A drawing that
-    /// moves by whole multiples of it lights the same shape at every step.
-    readonly property size pictureCell: Qt.size(root.pictureCells.width / root.cells.width, root.pictureCells.height / root.cells.height)
     readonly property size pictureCells: Qt.size(Math.max(1, Math.round(root.sourceSize.width)), Math.max(1, Math.round(root.sourceSize.height)))
     /// Where the picture sits, in this item's coordinates.
     readonly property rect pictureRect: {
         const pictureWidth = root.pitch * root.cells.width;
         const pictureHeight = root.pitch * root.cells.height;
-        // Whole device pixels, so every cell edge lands on the same place
-        // within a pixel and all cells look alike.
-        const x = Math.floor((root.width - pictureWidth) / 2 / root.devicePixel) * root.devicePixel;
-        const y = Math.floor((root.height - pictureHeight) / 2 / root.devicePixel) * root.devicePixel;
-        return Qt.rect(x, y, pictureWidth, pictureHeight);
+        return Qt.rect((root.width - pictureWidth) / 2, (root.height - pictureHeight) / 2, pictureWidth, pictureHeight);
     }
     /// Cell pitch in item pixels.
-    readonly property real pitch: Math.max(1, Math.floor(root.largestPixel / root.density / root.devicePixel)) * root.devicePixel
+    readonly property real pitch: Math.max(root.devicePixel, root.largestPixel / root.density)
     property Item source: null
     /// Pixels across and down the picture `source` shows.
     property size sourceSize: Qt.size(1, 1)
+    /// Texels captured across and down one pixel of the picture. Keep it equal
+    /// to `supersample` in shaders/ledfade.frag, which counts them.
+    readonly property int supersample: 4
 
     Component.onCompleted: fadeClock.wake()
     onCellsChanged: fadeClock.wake()
 
-    // The picture, one texel per cell.
+    // The picture, `supersample` texels across each of its pixels.
     ShaderEffectSource {
         id: scaledSource
 
         hideSource: true
         smooth: false
         sourceItem: root.source
-        textureSize: root.cells
+        textureSize: Qt.size(root.pictureCells.width * root.supersample, root.pictureCells.height * root.supersample)
     }
 
     // One step of every cell towards the picture, drawn into `shownLevelsSource`.
@@ -100,6 +90,7 @@ Item {
         readonly property real fadeIn: root.ledScreenFadeIn / 1000
         readonly property real fadeOut: root.ledScreenFadeOut / 1000
         property real fadeStep: 0
+        readonly property size pictureCells: root.pictureCells
         readonly property var shownLevels: shownLevelsSource
         readonly property var targetLevels: scaledSource
 
@@ -163,7 +154,6 @@ Item {
         readonly property size faceCells: root.cells
         readonly property rect faceRect: root.pictureRect
         readonly property size itemSize: Qt.size(ledScreenEffect.width, ledScreenEffect.height)
-        readonly property rect ledCells: root.ledCells
         readonly property color ledScreenLedColor: root.ledScreenLedColor
         readonly property real ledScreenLedSize: root.pitch
         readonly property real ledScreenOffLevel: root.ledScreenOffLevel

@@ -13,7 +13,6 @@ QtObject {
     /// running on, not of the session.
     property int analysisMaxSide: 960
     readonly property string appDataPath: StandardPaths.writableLocation(StandardPaths.AppDataLocation)
-    property bool autoPaddingEnabled: true
     /// Height of the camera lens above the floor, in metres.
     property real cameraHeight: 1.0
     property real blurMultiplier: 1
@@ -31,7 +30,6 @@ QtObject {
     property real crossEyeDistance: 0.5
     /// Whether faces are read for an expression. Off until asked for.
     property bool expressionEnabled: false
-    property real eyeMovementRange: 3.0
     /// Score the face detector needs before a face counts.
     property real faceConfidence: 0.6
     property bool faceTrackingDebug: false
@@ -91,10 +89,6 @@ QtObject {
     /// Whether a stranger's hands are tracked while they are the only person
     /// in view. People the gallery knows always have theirs tracked.
     property bool loneStrangerHands: true
-    property real maskSpreadAtMax: 0
-    property real maskSpreadAtMin: 0
-    property real maskThresholdMax: 1.0
-    property real maskThresholdMin: 0
     property string modelsPath: root.appDataPath + "/models/"
     /// Score the object detector needs before something near a hand counts.
     property real objectConfidence: 0.35

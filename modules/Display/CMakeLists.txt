@@ -9,7 +9,15 @@ qt_add_qml_module(
               qml/Glow.qml
               qml/LedScreen.qml
               qml/Face.qml
-    SOURCES src/texturewatch.cpp
+    SOURCES src/faceanimator.cpp
+            src/faceanimator.h
+            src/facerig.cpp
+            src/facerig.h
+            src/facerigitem.cpp
+            src/facerigitem.h
+            src/pupilreach.cpp
+            src/pupilreach.h
+            src/texturewatch.cpp
             src/texturewatch.h
     DEPENDENCIES TARGET KerfurCore Tools Vision Skills
     # The application's own module, `qml`, which holds KSettings.

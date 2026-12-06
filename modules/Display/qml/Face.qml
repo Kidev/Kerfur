@@ -1,10 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import Core
-import QtMultimedia
 import QtQuick
-import QtQuick.Effects
-import QtQuick.Window
 import Vision
 import Hearing
 import Skills
@@ -13,17 +10,6 @@ import qml 1.0
 Item {
     id: root
 
-    enum WinkType {
-        None,
-        Left,
-        Right
-    }
-
-    property bool allowsBlinks: true
-    readonly property int blinkDuration: 150
-    // How far each pupil turns in towards the nose, in pixels of the eye
-    // picture.
-    readonly property real crossEyeOffset: root.shownCrossEye * root.maxPupilMovement
     // How crossed the eyes should be, from 0 to 1: nothing while the face
     // being followed is `KSettings.crossEyeDistance` or more from the screen,
     // rising to fully crossed as the face reaches the screen.
@@ -35,10 +21,6 @@ Item {
         }
         return 1 - distance / limit;
     }
-    property string currentEyesImage: root.pathEyesOpened
-    readonly property real doubleBlinkChance: 0.1
-    readonly property int doubleBlinkDuration: 100
-    readonly property real eyeMovementRange: KSettings.eyeMovementRange
     readonly property alias faceTracker: tracker
     readonly property alias speechRecognizer: recognizer
 
@@ -46,48 +28,32 @@ Item {
     readonly property bool faceTrackingActive: tracker.enabled && tracker.following
     // How long a press on the face lasts before it counts as `held`.
     readonly property int holdDuration: 3000
-    property bool isBlinking: false
-    property bool isDoubleBlink: false
-    // A meow that was not a touch: the name heard, or somebody greeted. It
-    // lasts `meowDuration` and ends by itself.
-    property bool isMeowing: false
+    // How long the left and right buttons are held together before the face
+    // turns angry.
+    readonly property int angerHoldDuration: 2000
+    // Angry, until the next press or touch: the rig's angry blend at full,
+    // with `Meows.angrySound` playing over and over.
+    property bool isAngry: false
+    // How far the face is blended towards angry, easing between 0 and 1 in
+    // the time the rig's animations take to blend in.
+    property real angerLevel: root.isAngry ? 1 : 0
+    // A meow, or the pleasing face of a greeting, is playing.
+    readonly property bool isReacting: rig.playing === "meow" || rig.playing === "pleasing"
     // Asleep while the models are stopped and only motion is looked for.
     readonly property bool isSleeping: tracker.enabled && tracker.watching
-    property bool isTouched: false
-    property bool isWinking: false
-    readonly property point leftEyeCenter: Qt.point(32, 22)
-    readonly property real leftOffset: ((root.shownLeftRightAngle - 90) / 90) * root.maxPupilMovement
-    readonly property point leftPupilOffset: Qt.point(root.withinReach(root.leftOffset + root.crossEyeOffset), root.rightOffset)
-    property bool leftPupilVisible: true
+    readonly property bool isWinking: rig.playing === "wink_left" || rig.playing === "wink_right"
     // How long the eyes stay on the side where somebody was last seen before
     // they look straight ahead again.
     readonly property int lookAheadDelay: Math.round(KSettings.lookAheadAfterSeconds * 1000)
-    property bool maintainEyePosition: tracker.enabled && !tracker.following
-    readonly property int maxBlinkInterval: 8000
-    readonly property int maxPupilMovement: 5
+    // The turn towards somebody, in degrees, at which the pupils go as far as
+    // they can: the edge of the camera's view.
+    readonly property real fullTurn: Math.max(1, tracker.effectiveFieldOfView / 2)
     // How quickly the drawn pupils catch up with the target angles, in
     // seconds: the time to cover a little more than half the way. A fraction
     // of the gap between two analysis passes, so a pupil has nearly arrived
     // when the next position comes in, and it keeps its speed through that
     // update instead of stopping on each one.
     readonly property real pupilSmoothTime: Math.max(0.03, Math.min(0.08, 0.4 / Math.max(1, tracker.updateHz)))
-    // A little longer than the sound, so the face is still meowing when it
-    // stops.
-    readonly property int meowDuration: 900
-    readonly property real meowVolume: 1
-    readonly property int minBlinkInterval: 4000
-    readonly property string pathEyesClosed: "/assets/img/eyes_closed.png"
-    readonly property string pathEyesLeftWink: "/assets/img/eyes_left_wink.png"
-    readonly property string pathEyesMeow: "/assets/img/eyes_meow.png"
-    readonly property string pathEyesOpened: "/assets/img/eyes_opened.png"
-    readonly property string pathEyesPupil: "/assets/img/pupil.png"
-    readonly property string pathEyesRightWink: "/assets/img/eyes_right_wink.png"
-    readonly property string pathSoundMeow: "/assets/sound/meow.wav"
-    property bool pendingDoubleBlink: false
-    readonly property point rightEyeCenter: Qt.point(90, 22)
-    readonly property real rightOffset: ((root.shownUpDownAngle - 90) / 90) * root.maxPupilMovement
-    readonly property point rightPupilOffset: Qt.point(root.withinReach(root.leftOffset - root.crossEyeOffset), root.rightOffset)
-    property bool rightPupilVisible: true
 
     // Where the pupils are drawn, chasing the target angles below.
     property real shownCrossEye: 0
@@ -100,7 +66,21 @@ Item {
     // Properties for synchronization
     property real targetLeftRightAngle: 90
     property real targetUpDownAngle: 90
-    property int winkType: Face.WinkType.None
+
+    // Where each pupil aims, across and down the picture: the direction is
+    // the way it moves, and a length of 1 takes it as far as it can go that
+    // way while its eye's rim stays closed around it. Both turn with the gaze,
+    // an angle of 0 or 180 taking them all the way, and each turns in
+    // towards the nose as the eyes cross. The picture's left eye is the
+    // face's right one.
+    readonly property real gazeAim: (root.shownLeftRightAngle - 90) / 90
+    readonly property real upDownAim: (root.shownUpDownAngle - 90) / 90
+    readonly property point leftPupilAim: Qt.point(root.gazeAim + root.shownCrossEye, root.upDownAim)
+    readonly property point rightPupilAim: Qt.point(root.gazeAim - root.shownCrossEye, root.upDownAim)
+    // The bones that move the pupils. Both share one reach, the offsets that
+    // keep either eye's rim closed, so the two look the same way to the
+    // pixel.
+    readonly property list<string> pupilBones: ["eye_n_R", "eye_n_L"]
 
     // A press, touch or left button, kept on the face for `holdDuration`. The
     // way to reach the control panel on a screen with no keyboard.
@@ -119,26 +99,6 @@ Item {
         const offset = current - target;
         const pull = (velocity + omega * offset) * dt;
         return [target + (offset + pull) * decay, (velocity - omega * pull) * decay];
-    }
-
-    // A horizontal pupil offset, in pixels of the eye picture, kept inside
-    // the eye.
-    function withinReach(offset) {
-        return Math.max(-root.maxPupilMovement, Math.min(root.maxPupilMovement, offset));
-    }
-
-    // `value`, in pixels of the eye picture, moved to the nearest whole
-    // number of LED cells, each `cell` picture pixels long. A pupil placed
-    // between two cells half lights both, and its outline changes with every
-    // step it takes.
-    function onCell(value, cell) {
-        return Math.round(value / cell) * cell;
-    }
-
-    function cancelDoubleBlink() {
-        root.pendingDoubleBlink = false;
-        root.isDoubleBlink = false;
-        doubleBlinkTimer.stop();
     }
 
     // Everybody the gallery names in this pass, by face or by body.
@@ -164,217 +124,94 @@ Item {
         root.targetUpDownAngle = 90;
     }
 
-    // The same face and sound as a touch, for `meowDuration`. A touch already
-    // meowing keeps the face until it is released.
-    function meow() {
-        if (root.isMeowing || root.isTouched) {
+    // `animation` at its own timing, with a sound from `Meows`. A meow or a
+    // greeting already playing carries on.
+    function react(animation) {
+        if (root.isReacting) {
             return;
         }
-        root.stopWinking();
-        root.cancelDoubleBlink();
-        root.isMeowing = true;
-        meowTimer.restart();
+        rig.play(animation);
+        meowPlayer.play(Meows.pick());
     }
 
-    function resetBlinkTimer() {
-        if (root.allowsBlinks && !root.pendingDoubleBlink) {
-            blinkTimer.interval = Math.floor(Math.random() * (root.maxBlinkInterval - root.minBlinkInterval)) + root.minBlinkInterval;
-            blinkTimer.restart();
+    // The meow of a touch, a click or the name heard.
+    function meow() {
+        root.react("meow");
+    }
+
+    // The pleasing face, for somebody seen again after a long time.
+    function greet() {
+        root.react("pleasing");
+    }
+
+    // Moves each pupil, the inner edge of an open eye's rim, to where it
+    // aims, in whole pixels of the picture: a pupil moved by part of a pixel
+    // would change its outline at every step.
+    function placePupils() {
+        if (rig.pictureSize.width <= 0) {
+            return;
+        }
+        const left = rig.pupilOffset(root.pupilBones, root.leftPupilAim.x, root.leftPupilAim.y);
+        const right = rig.pupilOffset(root.pupilBones, root.rightPupilAim.x, root.rightPupilAim.y);
+        rig.setBoneOffset("eye_n_R", rig.pictureOffset(left.x, left.y));
+        rig.setBoneOffset("eye_n_L", rig.pictureOffset(right.x, right.y));
+    }
+
+    // Eyes closed for as long as the face sleeps. Whatever else is playing
+    // plays out first, and the eyes close again once nothing is.
+    function showSleep() {
+        if (!root.isSleeping) {
+            rig.stop("sleep");
+        } else if (rig.playing === "") {
+            rig.play("sleep", true);
         }
     }
 
-    function startBlinking() {
-        if (!root.isTouched && !root.isWinking && root.allowsBlinks) {
-            root.isBlinking = true;
+    // One eye closed, on a side picked at random, until `stopWinking`.
+    function startWinking() {
+        if (root.isReacting) {
+            return;
         }
-    }
-
-    function startDoubleBlink() {
-        if (!root.isTouched && !root.isWinking && root.allowsBlinks) {
-            root.isDoubleBlink = true;
-            root.isBlinking = true;
-        }
-    }
-
-    function startWinking(winkSide) {
-        root.winkType = winkSide;
-        root.isWinking = true;
-        root.cancelDoubleBlink();
-    }
-
-    function stopBlinking() {
-        root.isBlinking = false;
+        rig.play(Math.random() < 0.5 ? "wink_left" : "wink_right", true);
     }
 
     function stopWinking() {
-        root.isWinking = false;
-        root.winkType = Face.WinkType.None;
+        rig.stop("wink_left");
+        rig.stop("wink_right");
     }
 
-    state: "normal"
+    function becomeAngry() {
+        if (root.isAngry) {
+            return;
+        }
+        root.stopWinking();
+        root.isAngry = true;
+        angryPlayer.play(Meows.angrySound);
+    }
+
+    function calmDown() {
+        root.isAngry = false;
+        angryPlayer.stop();
+    }
+
     visible: true
 
-    states: [
-        State {
-            name: "normal"
-            when: !root.isTouched && !root.isMeowing && !root.isBlinking && !root.isWinking && !root.isSleeping
-
-            PropertyChanges {
-                root.currentEyesImage: root.pathEyesOpened
-                root.leftPupilVisible: true
-                root.rightPupilVisible: true
-            }
-        },
-        State {
-            name: "meow"
-            when: root.isTouched || root.isMeowing
-
-            PropertyChanges {
-                root.currentEyesImage: root.pathEyesMeow
-                root.leftPupilVisible: false
-                root.rightPupilVisible: false
-            }
-        },
-        State {
-            name: "blink"
-            when: root.isBlinking && !root.isTouched && !root.isMeowing && !root.isWinking && !root.isSleeping
-
-            PropertyChanges {
-                root.currentEyesImage: root.pathEyesClosed
-                root.leftPupilVisible: false
-                root.rightPupilVisible: false
-            }
-        },
-        State {
-            name: "sleep"
-            when: root.isSleeping && !root.isTouched && !root.isMeowing && !root.isWinking
-
-            PropertyChanges {
-                root.currentEyesImage: root.pathEyesClosed
-                root.leftPupilVisible: false
-                root.rightPupilVisible: false
-            }
-        },
-        State {
-            name: "wink_left"
-            when: root.isWinking && !root.isTouched && !root.isMeowing && root.winkType === Face.WinkType.Left
-
-            PropertyChanges {
-                root.currentEyesImage: root.pathEyesLeftWink
-                root.leftPupilVisible: false
-                root.rightPupilVisible: true
-            }
-        },
-        State {
-            name: "wink_right"
-            when: root.isWinking && !root.isTouched && !root.isMeowing && root.winkType === Face.WinkType.Right
-
-            PropertyChanges {
-                root.currentEyesImage: root.pathEyesRightWink
-                root.leftPupilVisible: true
-                root.rightPupilVisible: false
-            }
+    Behavior on angerLevel {
+        NumberAnimation {
+            duration: 100
         }
-    ]
-    transitions: [
-        Transition {
-            to: "meow"
+    }
 
-            ScriptAction {
-                script: {
-                    blinkTimer.stop();
-                    root.cancelDoubleBlink();
-                    root.allowsBlinks = false;
-                    dynamicSound.source = root.pathSoundMeow;
-                    dynamicSound.play();
-                }
-            }
-        },
-        Transition {
-            to: "sleep"
-
-            ScriptAction {
-                script: {
-                    blinkTimer.stop();
-                    root.cancelDoubleBlink();
-                    root.isBlinking = false;
-                    root.allowsBlinks = false;
-                }
-            }
-        },
-        Transition {
-            to: "wink_left"
-
-            ScriptAction {
-                script: {
-                    blinkTimer.stop();
-                    root.cancelDoubleBlink();
-                    root.allowsBlinks = false;
-                }
-            }
-        },
-        Transition {
-            to: "wink_right"
-
-            ScriptAction {
-                script: {
-                    blinkTimer.stop();
-                    root.cancelDoubleBlink();
-                    root.allowsBlinks = false;
-                }
-            }
-        },
-        Transition {
-            to: "normal"
-
-            ScriptAction {
-                script: {
-                    root.isBlinking = false;
-                    root.allowsBlinks = true;
-
-                    if (!root.pendingDoubleBlink) {
-                        root.resetBlinkTimer();
-                    }
-                }
-            }
-        },
-        Transition {
-            to: "blink"
-
-            ScriptAction {
-                script: {
-                    root.allowsBlinks = false;
-                    blinkDurationTimer.start();
-                }
-            }
-        },
-        Transition {
-            from: "blink"
-            to: "normal"
-
-            ScriptAction {
-                script: {
-                    root.allowsBlinks = true;
-
-                    if (!root.isDoubleBlink && Math.random() < root.doubleBlinkChance && !root.isTouched && !root.isWinking) {
-                        root.pendingDoubleBlink = true;
-                        doubleBlinkTimer.start();
-                    } else {
-                        root.resetBlinkTimer();
-                    }
-
-                    root.isDoubleBlink = false;
-                }
-            }
-        }
-    ]
+    onAngerLevelChanged: rig.setInput("angry", root.angerLevel)
+    onIsSleepingChanged: root.showSleep()
+    onLeftPupilAimChanged: root.placePupils()
+    onRightPupilAimChanged: root.placePupils()
 
     Component.onCompleted: {
         root.targetLeftRightAngle = KSettings.leftRightAngle;
         root.targetUpDownAngle = KSettings.upDownAngle;
         root.shownLeftRightAngle = root.targetLeftRightAngle;
         root.shownUpDownAngle = root.targetUpDownAngle;
-        root.resetBlinkTimer();
     }
 
     // Runs only while the pupils are away from their target, once per frame
@@ -447,10 +284,15 @@ Item {
         }
     }
 
-    SoundEffect {
-        id: dynamicSound
+    // Silent until a sound is added to `Meows`: an empty URL only stops.
+    VoicePlayer {
+        id: meowPlayer
+    }
 
-        volume: root.meowVolume
+    VoicePlayer {
+        id: angryPlayer
+
+        loops: true
     }
 
     SpeechRecognizer {
@@ -517,14 +359,12 @@ Item {
         }
         // The tracker gives the turn from the centre of the screen to the
         // person followed, in degrees, with its jitter filtered. 90 is
-        // straight ahead on both axes and the range scales the turn, so at 1
-        // the pupils turn exactly as far as the person is off axis, and reach
-        // the rim at somebody 90 degrees to the side. `pupilChase` moves the
-        // drawn pupils there.
+        // straight ahead on both axes, and the pupils go all the way at a
+        // turn of `fullTurn`. `pupilChase` moves the drawn pupils there.
         onGazeChanged: {
-            if (tracker.following && !root.isBlinking && !root.isTouched && !root.isMeowing && !root.isWinking && tracker.enabled) {
-                root.targetLeftRightAngle = Math.max(0, Math.min(180, 90 + tracker.gazeYaw * root.eyeMovementRange));
-                root.targetUpDownAngle = Math.max(0, Math.min(180, 90 + tracker.gazePitch * root.eyeMovementRange));
+            if (tracker.following && tracker.enabled) {
+                root.targetLeftRightAngle = Math.max(0, Math.min(180, 90 + tracker.gazeYaw / root.fullTurn * 90));
+                root.targetUpDownAngle = Math.max(0, Math.min(180, 90 + tracker.gazePitch / root.fullTurn * 90));
             }
         }
         // Somebody lost is looked for where they were last seen, for
@@ -566,16 +406,7 @@ Item {
         greetAfterHours: KSettings.greetAfterHours
         sleepFactor: KSettings.sleepTimeFactor
 
-        onGreeted: root.meow()
-    }
-
-    Timer {
-        id: meowTimer
-
-        interval: root.meowDuration
-        repeat: false
-
-        onTriggered: root.isMeowing = false
+        onGreeted: root.greet()
     }
 
     // Timer to handle face tracking loss - keeps eyes at last position instead of centering
@@ -620,104 +451,45 @@ Item {
         }
     }
 
+    // What the LED screen lights: the face, and the marks of a sleeping face
+    // beside it, laid over the picture.
     Item {
-        id: displayContainer
+        id: faceLayer
 
-        property real relativeScaleHeight: displayImage.height / (displayImage.sourceSize.height)
-        property real relativeScaleWidth: displayImage.width / (displayImage.sourceSize.width)
+        // Item pixels across one pixel of the picture.
+        readonly property real pixel: faceLayer.width / Math.max(1, rig.pictureSize.width)
 
-        // The LED screen decides where the picture goes, so its pixels land
-        // on the screen's cells.
         height: ledScreen.pictureRect.height
         width: ledScreen.pictureRect.width
         x: ledScreen.pictureRect.x
         y: ledScreen.pictureRect.y
 
-        Image {
-            id: displayImage
+        FaceRig {
+            id: rig
 
             anchors.fill: parent
-            fillMode: Image.PreserveAspectFit
-            // Each pixel of the picture lights all of its cells alike when the
-            // LED screen gives it more than one; a smoothed picture would
-            // blend the cells on an edge into its neighbours. The pupils are
-            // drawn the same way.
-            smooth: false
-            source: root.currentEyesImage
+            animationFiles: ["qrc:/assets/face/clips.json"]
+            source: "qrc:/assets/face/rig.json"
 
-            onStatusChanged: {
-                if (displayImage.status === Image.Error) {
-                    console.error("Failed to load image:", displayImage.source);
-                }
+            onFinished: root.showSleep()
+            // Loading clears every offset and animation.
+            onLoaded: {
+                root.placePupils();
+                rig.setInput("angry", root.angerLevel);
+                root.showSleep();
             }
         }
 
-        Image {
-            id: leftPupil
-
-            height: leftPupil.sourceSize.height * displayContainer.relativeScaleHeight
-            source: root.pathEyesPupil
-            smooth: false
-            visible: root.leftPupilVisible
-            width: leftPupil.sourceSize.width * displayContainer.relativeScaleWidth
-            x: displayContainer.relativeScaleWidth * root.onCell(root.leftEyeCenter.x + root.leftPupilOffset.x, ledScreen.pictureCell.width)
-            y: displayContainer.relativeScaleHeight * root.onCell(root.leftEyeCenter.y + root.leftPupilOffset.y, ledScreen.pictureCell.height)
-        }
-
-        Image {
-            id: rightPupil
-
-            height: rightPupil.sourceSize.height * displayContainer.relativeScaleHeight
-            source: root.pathEyesPupil
-            smooth: false
-            visible: root.rightPupilVisible
-            width: rightPupil.sourceSize.width * displayContainer.relativeScaleWidth
-            x: displayContainer.relativeScaleWidth * root.onCell(root.rightEyeCenter.x + root.rightPupilOffset.x, ledScreen.pictureCell.width)
-            y: displayContainer.relativeScaleHeight * root.onCell(root.rightEyeCenter.y + root.rightPupilOffset.y, ledScreen.pictureCell.height)
-        }
-    }
-
-    // What the LED screen lights: the eyes, and the marks of a sleeping face
-    // beside them. Laid over the eye picture, in its coordinates.
-    Item {
-        id: faceLayer
-
-        anchors.fill: displayContainer
-
-        MultiEffect {
-            id: maskedDisplayImage
-
-            anchors.fill: parent
-            autoPaddingEnabled: KSettings.autoPaddingEnabled
-            // No layer: the LED screen captures this item with hideSource, and a
-            // layered item stays drawn underneath the capture.
-            maskEnabled: !root.isBlinking && !root.isTouched && !root.isMeowing && !root.isSleeping
-            maskInverted: true
-            maskSpreadAtMax: KSettings.maskSpreadAtMax
-            maskSpreadAtMin: KSettings.maskSpreadAtMin
-            maskThresholdMax: KSettings.maskThresholdMax
-            maskThresholdMin: KSettings.maskThresholdMin
-
-            maskSource: ShaderEffectSource {
-                hideSource: true
-                sourceItem: displayContainer
-            }
-            source: ShaderEffectSource {
-                hideSource: true
-                sourceItem: displayImage
-            }
-        }
-
-        // Three z's rising from above the right eye into the empty corner of
-        // the picture, each growing and fading as it goes, a third of a cycle
+        // Three z's rising from above the picture's right eye into the empty
+        // corner, each growing and fading as it goes, a third of a cycle
         // apart.
         Item {
             id: sleepMarks
 
             // Where each mark starts and ends, and its size there, in pixels of
-            // the eye picture (147 by 70).
-            readonly property point rise: Qt.point(110, 27)
-            readonly property point peak: Qt.point(140, 2)
+            // the picture.
+            readonly property point rise: Qt.point(99, 34)
+            readonly property point peak: Qt.point(122, 8)
             readonly property real smallest: 4
             readonly property real largest: 9
             readonly property real stroke: 1.6
@@ -727,7 +499,7 @@ Item {
             property real cycle: 0
 
             anchors.fill: parent
-            opacity: root.state === "sleep" ? 1 : 0
+            opacity: root.isSleeping && rig.playing === "sleep" ? 1 : 0
             visible: sleepMarks.opacity > 0
 
             Behavior on opacity {
@@ -761,16 +533,16 @@ Item {
 
                     // How far this mark is along its rise, from 0 to 1.
                     readonly property real progress: (sleepMarks.cycle + mark.index / sleepMarks.count) % 1
-                    readonly property real side: sleepMarks.largest * displayContainer.relativeScaleWidth
-                    readonly property real thickness: sleepMarks.stroke * displayContainer.relativeScaleWidth
+                    readonly property real side: sleepMarks.largest * faceLayer.pixel
+                    readonly property real thickness: sleepMarks.stroke * faceLayer.pixel
 
                     height: mark.side
                     opacity: Math.sin(Math.PI * mark.progress)
                     scale: (sleepMarks.smallest + (sleepMarks.largest - sleepMarks.smallest) * mark.progress) / sleepMarks.largest
                     width: mark.side
                     // A slight sway, so the marks drift rather than slide.
-                    x: displayContainer.relativeScaleWidth * (sleepMarks.rise.x + (sleepMarks.peak.x - sleepMarks.rise.x) * mark.progress + 1.5 * Math.sin(2 * Math.PI * mark.progress)) - mark.side / 2
-                    y: displayContainer.relativeScaleHeight * (sleepMarks.rise.y + (sleepMarks.peak.y - sleepMarks.rise.y) * mark.progress) - mark.side / 2
+                    x: faceLayer.pixel * (sleepMarks.rise.x + (sleepMarks.peak.x - sleepMarks.rise.x) * mark.progress + 1.5 * Math.sin(2 * Math.PI * mark.progress)) - mark.side / 2
+                    y: faceLayer.pixel * (sleepMarks.rise.y + (sleepMarks.peak.y - sleepMarks.rise.y) * mark.progress) - mark.side / 2
 
                     Rectangle {
                         color: "white"
@@ -805,47 +577,7 @@ Item {
 
         anchors.fill: parent
         source: faceLayer
-        sourceSize: displayImage.sourceSize
-    }
-
-    Timer {
-        id: blinkTimer
-
-        interval: root.minBlinkInterval
-        repeat: true
-        running: false
-
-        onTriggered: root.startBlinking()
-    }
-
-    Timer {
-        id: blinkDurationTimer
-
-        interval: root.blinkDuration
-        repeat: false
-        running: false
-
-        onTriggered: {
-            root.stopBlinking();
-        }
-    }
-
-    Timer {
-        id: doubleBlinkTimer
-
-        interval: root.doubleBlinkDuration
-        repeat: false
-        running: false
-
-        onTriggered: {
-            root.pendingDoubleBlink = false;
-
-            if (!root.isTouched && !root.isWinking && root.allowsBlinks && root.state === "normal") {
-                root.startDoubleBlink();
-            } else {
-                root.resetBlinkTimer();
-            }
-        }
+        sourceSize: rig.pictureSize
     }
 
     Timer {
@@ -857,6 +589,16 @@ Item {
         onTriggered: root.held()
     }
 
+    Timer {
+        id: angerTimer
+
+        interval: root.angerHoldDuration
+        repeat: false
+
+        onTriggered: root.becomeAngry()
+    }
+
+    // A touch calms an angry face, and meows otherwise.
     MultiPointTouchArea {
         id: touchArea
 
@@ -864,61 +606,86 @@ Item {
 
         onCanceled: holdTimer.stop()
         onPressed: {
-            root.isTouched = true;
-            root.cancelDoubleBlink();
-            root.stopWinking();
+            if (root.isAngry) {
+                root.calmDown();
+                return;
+            }
+            root.meow();
             holdTimer.restart();
         }
-        onReleased: {
-            root.isTouched = false;
-            holdTimer.stop();
-        }
+        onReleased: holdTimer.stop()
     }
 
+    // The pupils follow the pointer while no one is being followed. The left
+    // button meows like a touch, the middle one shows the pleasing face of a
+    // greeting, and the right one winks for as long as it is held. Both left
+    // and right held together for `angerHoldDuration` turn the face angry,
+    // and any press calms it again.
     MouseArea {
-        id: pupilTrackingArea
+        id: gazeArea
 
         property bool maintainPosition: tracker.enabled && !tracker.following
-        property bool shouldTrack: !root.isBlinking && !root.isTouched && !root.isMeowing && !root.isSleeping && (!pupilTrackingArea.pressed || root.isWinking)
         property bool useFaceTracking: tracker.enabled && tracker.following
 
-        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         anchors.fill: parent
         cursorShape: KSettings.showControls ? Qt.ArrowCursor : Qt.BlankCursor
         hoverEnabled: !useFaceTracking && !maintainPosition
         propagateComposedEvents: false
 
-        onCanceled: holdTimer.stop()
+        onCanceled: {
+            holdTimer.stop();
+            angerTimer.stop();
+            root.stopWinking();
+        }
+        onPressedButtonsChanged: {
+            const both = Qt.LeftButton | Qt.RightButton;
+            if ((gazeArea.pressedButtons & both) === both && !root.isAngry) {
+                holdTimer.stop();
+                root.stopWinking();
+                angerTimer.restart();
+            } else {
+                angerTimer.stop();
+            }
+        }
         onMouseXChanged: {
-            if (!useFaceTracking && !maintainPosition && pupilTrackingArea.shouldTrack && pupilTrackingArea.containsMouse) {
-                root.targetLeftRightAngle = (pupilTrackingArea.mouseX / pupilTrackingArea.width) * 180;
+            if (!useFaceTracking && !maintainPosition && !root.isSleeping && gazeArea.containsMouse) {
+                root.targetLeftRightAngle = (gazeArea.mouseX / gazeArea.width) * 180;
             }
         }
         onMouseYChanged: {
-            if (!useFaceTracking && !maintainPosition && pupilTrackingArea.shouldTrack && pupilTrackingArea.containsMouse) {
-                root.targetUpDownAngle = (pupilTrackingArea.mouseY / pupilTrackingArea.height) * 180;
+            if (!useFaceTracking && !maintainPosition && !root.isSleeping && gazeArea.containsMouse) {
+                root.targetUpDownAngle = (gazeArea.mouseY / gazeArea.height) * 180;
             }
         }
         onPressed: mouse => {
-            if (mouse.button === Qt.LeftButton) {
-                root.isTouched = true;
+            mouse.accepted = true;
+            if (root.isAngry) {
+                root.calmDown();
+                return;
+            }
+            const both = Qt.LeftButton | Qt.RightButton;
+            if ((mouse.buttons & both) === both) {
+                // The second of the two: `onPressedButtonsChanged` waits for
+                // the anger instead.
+                return;
+            }
+            if (mouse.button === Qt.RightButton) {
+                root.startWinking();
+            } else if (mouse.button === Qt.MiddleButton) {
+                root.greet();
+            } else {
+                root.meow();
                 holdTimer.restart();
-                mouse.accepted = true;
-            } else if (mouse.button === Qt.RightButton) {
-                const winkSide = Math.random() < 0.5 ? Face.WinkType.Left : Face.WinkType.Right;
-                root.startWinking(winkSide);
-                mouse.accepted = true;
             }
         }
         onReleased: mouse => {
-            if (mouse.button === Qt.LeftButton) {
-                root.isTouched = false;
-                holdTimer.stop();
-                mouse.accepted = true;
-            } else if (mouse.button === Qt.RightButton) {
+            if (mouse.button === Qt.RightButton) {
                 root.stopWinking();
-                mouse.accepted = true;
+            } else if (mouse.button === Qt.LeftButton) {
+                holdTimer.stop();
             }
+            mouse.accepted = true;
         }
     }
 }

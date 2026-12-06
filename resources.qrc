@@ -1,14 +1,9 @@
 <RCC>
     <qresource prefix="/">
-        <file>assets/img/eyes_closed.png</file>
-        <file>assets/img/eyes_meow.png</file>
-        <file>assets/img/eyes_opened.png</file>
-        <file>assets/img/pupil.png</file>
-        <file>assets/sound/meow.wav</file>
+        <file>assets/face/clips.json</file>
+        <file>assets/face/rig.json</file>
         <file>assets/logo.png</file>
         <file>assets/favicon.ico</file>
-        <file>assets/img/eyes_left_wink.png</file>
-        <file>assets/img/eyes_right_wink.png</file>
         <file>assets/clip/clip_vit_l_14_laion2B_image_encoder.json</file>
     </qresource>
 </RCC>

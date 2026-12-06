@@ -5,6 +5,8 @@
 
 #include <QLoggingCategory>
 
+#include <algorithm>
+
 #ifdef Q_OS_WASM
 #include <QByteArray>
 #include <QFile>
@@ -14,6 +16,8 @@
 #else
 #include <QAudioOutput>
 #include <QMediaPlayer>
+
+#include <limits>
 #endif
 
 namespace Kerfur {
@@ -64,7 +68,7 @@ QByteArray mediaTypeFor(const QString &path)
 // The bytes are copied out of the wasm heap first: it is shared memory in this
 // build, and a Blob refuses a view over a SharedArrayBuffer.
 // clang-format off
-EM_JS(void, kerfurPlayVoice, (const char *bytes, int size, const char *type, int token), {
+EM_JS(void, kerfurPlayVoice, (const char *bytes, int size, const char *type, int token, int loops), {
     const previous = Module.kerfurVoice;
     if (previous) {
         Module.kerfurVoice = null;
@@ -77,6 +81,8 @@ EM_JS(void, kerfurPlayVoice, (const char *bytes, int size, const char *type, int
     const blob = mediaType ? new Blob([copy], {type: mediaType}) : new Blob([copy]);
     const url = URL.createObjectURL(blob);
     const audio = new Audio(url);
+    // A looping element never reports an end.
+    audio.loop = loops !== 0;
     const current = {audio: audio, url: url};
     Module.kerfurVoice = current;
     const finish = function(failed) {
@@ -86,6 +92,11 @@ EM_JS(void, kerfurPlayVoice, (const char *bytes, int size, const char *type, int
         Module.kerfurVoice = null;
         URL.revokeObjectURL(url);
         _kerfurVoicePlaybackEnded(token, failed ? 1 : 0);
+    };
+    audio.onloadedmetadata = function() {
+        if (Module.kerfurVoice === current && isFinite(audio.duration)) {
+            _kerfurVoiceDurationKnown(token, Math.round(audio.duration * 1000));
+        }
     };
     audio.onended = function() {
         finish(false);
@@ -122,6 +133,17 @@ extern "C" EMSCRIPTEN_KEEPALIVE void kerfurVoicePlaybackEnded(int token, int fai
     }
 }
 
+extern "C" EMSCRIPTEN_KEEPALIVE void kerfurVoiceDurationKnown(int token, int milliseconds)
+{
+    if (Kerfur::playbackOwner != nullptr) {
+        QMetaObject::invokeMethod(Kerfur::playbackOwner,
+                                  "applyDuration",
+                                  Qt::QueuedConnection,
+                                  Q_ARG(int, token),
+                                  Q_ARG(int, milliseconds));
+    }
+}
+
 #endif
 
 namespace Kerfur {
@@ -154,6 +176,11 @@ VoicePlayer::VoicePlayer(QObject *parent) : QObject{parent}, m_backend{std::make
                     applyPlaybackEnded(m_token, false);
                 }
             });
+    connect(&player, &QMediaPlayer::durationChanged, this, [this](qint64 milliseconds) {
+        applyDuration(m_token,
+                      static_cast<int>(
+                          std::clamp<qint64>(milliseconds, 0, std::numeric_limits<int>::max())));
+    });
     connect(&player,
             &QMediaPlayer::errorOccurred,
             this,
@@ -221,19 +248,35 @@ void VoicePlayer::play(const QUrl &recording)
         return;
     }
     const QByteArray content{file.readAll()};
+    // The browser plays one recording for the whole page, so the player that
+    // had it is told its recording ended.
+    if (playbackOwner != nullptr && playbackOwner != this) {
+        playbackOwner->stop();
+    }
     playbackOwner = this;
     setProblem(QString{});
     setPlaying(recording);
     kerfurPlayVoice(content.constData(),
                     static_cast<int>(content.size()),
                     mediaTypeFor(path).constData(),
-                    m_token);
+                    m_token,
+                    m_loops ? 1 : 0);
 #else
     setProblem(QString{});
     setPlaying(recording);
+    m_backend->player.setLoops(m_loops ? QMediaPlayer::Infinite : QMediaPlayer::Once);
     m_backend->player.setSource(recording);
     m_backend->player.play();
 #endif
+}
+
+void VoicePlayer::setLoops(bool loops)
+{
+    if (m_loops == loops) {
+        return;
+    }
+    m_loops = loops;
+    emit loopsChanged();
 }
 
 void VoicePlayer::applyPlaybackEnded(int token, bool failed)
@@ -247,13 +290,33 @@ void VoicePlayer::applyPlaybackEnded(int token, bool failed)
     setPlaying(QUrl{});
 }
 
+void VoicePlayer::applyDuration(int token, int milliseconds)
+{
+    if (token != m_token || m_playing.isEmpty()) {
+        return;
+    }
+    setDuration(milliseconds);
+}
+
 void VoicePlayer::setPlaying(const QUrl &recording)
 {
     if (m_playing == recording) {
         return;
     }
+    // A length belongs to one recording.
+    setDuration(0);
     m_playing = recording;
     emit playingChanged();
+}
+
+void VoicePlayer::setDuration(int milliseconds)
+{
+    const int duration{std::max(milliseconds, 0)};
+    if (m_duration == duration) {
+        return;
+    }
+    m_duration = duration;
+    emit durationChanged();
 }
 
 void VoicePlayer::setProblem(const QString &problem)
