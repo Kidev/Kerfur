@@ -1,5 +1,25 @@
 {
     "animations": {
+        "open": {
+            "length": 0,
+            "frames": 1,
+            "tracks": {
+                "eyeset": {
+                    "translation": [[-0.5, 0.0, 0.0]]
+                }
+            },
+            "curves": {}
+        },
+        "closed": {
+            "length": 0,
+            "frames": 1,
+            "tracks": {
+                "eyeset": {
+                    "translation": [[-0.5, 0.1, 0.0]]
+                }
+            },
+            "curves": {}
+        },
         "sleep": {
             "length": 0,
             "frames": 1,

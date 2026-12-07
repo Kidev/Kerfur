@@ -9,7 +9,9 @@ qt_add_qml_module(
               qml/Glow.qml
               qml/LedScreen.qml
               qml/Face.qml
-    SOURCES src/faceanimator.cpp
+    SOURCES src/blinker.cpp
+            src/blinker.h
+            src/faceanimator.cpp
             src/faceanimator.h
             src/facerig.cpp
             src/facerig.h

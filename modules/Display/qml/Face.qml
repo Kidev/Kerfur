@@ -116,9 +116,22 @@ Item {
         return seen;
     }
 
-    // Straight ahead, as if somebody had just stepped in front: the pupils
-    // chase the centre the way they chase a person.
+    // Straight ahead, as if somebody had just stepped in front. Eyes that
+    // move blink, and the pupils jump to the centre in the frame the eyes
+    // close, so the blink hides the move. The next blink is a full wait from
+    // this one. A face asleep or playing a montage keeps the eyes it has,
+    // and the pupils glide there as they do towards a person.
     function lookAhead() {
+        const moving = root.targetLeftRightAngle !== 90 || root.targetUpDownAngle !== 90;
+        if (moving) {
+            blinker.blink();
+        }
+        if (moving && blinker.closed && rig.playing === "") {
+            root.shownLeftRightAngle = 90;
+            root.shownUpDownAngle = 90;
+            root.shownLeftRightVelocity = 0;
+            root.shownUpDownVelocity = 0;
+        }
         root.targetLeftRightAngle = 90;
         root.targetUpDownAngle = 90;
     }
@@ -338,6 +351,14 @@ Item {
         }
     }
 
+    // Closes the eyes every few seconds, at random. A face asleep already has
+    // them closed.
+    Blinker {
+        id: blinker
+
+        running: !root.isSleeping
+    }
+
     // Silent until a sound is added to `Meows`: an empty URL only stops.
     VoicePlayer {
         id: meowPlayer
@@ -524,6 +545,9 @@ Item {
 
             anchors.fill: parent
             animationFiles: ["qrc:/assets/face/clips.json"]
+            // Two held poses in place of the rig's own loop, which blinks
+            // every five seconds.
+            baseAnimation: blinker.closed ? "closed" : "open"
             source: "qrc:/assets/face/rig.json"
             visible: !root.isShowingImage
 

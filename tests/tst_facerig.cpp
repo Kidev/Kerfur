@@ -11,6 +11,7 @@
 #include <QRegularExpression>
 #include <QTest>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <limits>
@@ -554,8 +555,13 @@ void TestFaceRig::neverEmptiesAnEyeOfTheShippedFace()
     QCOMPARE(left.size(), 4);
     QCOMPARE(right.size(), 4);
     const QVariantMap inputs{rig.defaultInputs()};
+    // The rig's own loop, and the two held poses the face blinks with.
+    const QStringList bases{rig.baseAnimation(), QStringLiteral("open"), QStringLiteral("closed")};
     QStringList montages{rig.animationNames()};
-    montages.removeAll(rig.baseAnimation());
+    for (const QString &base : bases) {
+        QVERIFY2(rig.clip(base) != nullptr, qPrintable(base));
+        montages.removeAll(base);
+    }
 
     // Every frame, `step` seconds apart, until `until` seconds have passed or
     // every montage has ended.
@@ -572,34 +578,59 @@ void TestFaceRig::neverEmptiesAnEyeOfTheShippedFace()
         return QString{};
     };
 
-    // The base alone, through a whole loop.
-    {
+    // Each base alone, through a whole loop.
+    for (const QString &base : bases) {
         FaceAnimator animator{&rig};
-        animator.setBase(rig.baseAnimation());
-        const QString failure{run(animator, rig.clip(rig.baseAnimation())->length, 0.001,
-                                  rig.baseAnimation(), [](double) {})};
+        animator.setBase(base);
+        const QString failure{run(animator, std::max(rig.clip(base)->length, 0.1), 0.001, base,
+                                  [](double) {})};
         QVERIFY2(failure.isEmpty(), qPrintable(failure));
     }
 
-    // Each montage over the base, from several points of the base, stopped
-    // at once, part way into its blend, and well after it.
+    // Each montage over each base, from several points of the rig's loop,
+    // stopped at once, part way into its blend, and well after it.
+    for (const QString &base : bases) {
+        const QList<double> baseTimes{rig.clip(base)->length > 0.0 ? QList<double>{0.0, 0.03, 0.1, 1.0}
+                                                                  : QList<double>{0.0}};
+        for (const QString &name : std::as_const(montages)) {
+            const bool loop{rig.clip(name)->length <= 0.0};
+            for (const double baseTime : baseTimes) {
+                for (const double stopAt : {0.0, 0.03, 0.4}) {
+                    FaceAnimator animator{&rig};
+                    animator.setBase(base);
+                    animator.advance(baseTime);
+                    QVERIFY(animator.play(name, loop));
+                    const QString failure{run(animator, rig.clip(name)->length + 0.8, 0.001,
+                                              QStringLiteral("%1 over %2 from %3 s, stopped at %4 s").arg(name, base).arg(baseTime).arg(stopAt),
+                                              [&](double time) {
+                                                  if (loop && time <= stopAt && stopAt < time + 0.001) {
+                                                      animator.stop(name);
+                                                  }
+                                              })};
+                    QVERIFY2(failure.isEmpty(), qPrintable(failure));
+                }
+            }
+        }
+    }
+
+    // A blink of 100 ms under each montage: before its blend starts, part
+    // way into it, and once it plays fully.
     for (const QString &name : std::as_const(montages)) {
         const bool loop{rig.clip(name)->length <= 0.0};
-        for (const double baseTime : {0.0, 0.03, 0.1, 1.0}) {
-            for (const double stopAt : {0.0, 0.03, 0.4}) {
-                FaceAnimator animator{&rig};
-                animator.setBase(rig.baseAnimation());
-                animator.advance(baseTime);
-                QVERIFY(animator.play(name, loop));
-                const QString failure{run(animator, rig.clip(name)->length + 0.8, 0.001,
-                                          QStringLiteral("%1 from %2 s, stopped at %3 s").arg(name).arg(baseTime).arg(stopAt),
-                                          [&](double time) {
-                                              if (loop && time <= stopAt && stopAt < time + 0.001) {
-                                                  animator.stop(name);
-                                              }
-                                          })};
-                QVERIFY2(failure.isEmpty(), qPrintable(failure));
-            }
+        for (const double blinkAt : {0.0, 0.05, 0.4}) {
+            FaceAnimator animator{&rig};
+            animator.setBase(QStringLiteral("open"));
+            QVERIFY(animator.play(name, loop));
+            const QString failure{run(animator, rig.clip(name)->length + 0.8, 0.001,
+                                      QStringLiteral("%1 with a blink at %2 s").arg(name).arg(blinkAt),
+                                      [&](double time) {
+                                          if (time <= blinkAt && blinkAt < time + 0.001) {
+                                              animator.setBase(QStringLiteral("closed"));
+                                          } else if (time <= blinkAt + 0.1 && blinkAt + 0.1 < time + 0.001) {
+                                              animator.setBase(QStringLiteral("open"));
+                                          }
+                                      })};
+            QVERIFY2(failure.isEmpty(), qPrintable(failure));
         }
     }
 
