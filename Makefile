@@ -216,11 +216,13 @@ endif
 	rm -rf $(REPO_NAME)
 	$(INSTALLER_BIN_DIR)/repogen$(EXE_EXT) -p installer/packages -i $(INSTALLER_PACKAGES) $(REPO_NAME)
 
+# The mirror copies local modes, which a Windows upload leaves unreadable to the web server.
 upload-repo:
 	@if [ -n "$(CDN_UPLOAD_USERNAME)" ] && [ -n "$(CDN_UPLOAD_PASSWORD)" ] && [ -n "$(CDN_UPLOAD_SOCKET)" ]; then \
 		lftp -u "$(CDN_UPLOAD_USERNAME),$(CDN_UPLOAD_PASSWORD)" "$(CDN_UPLOAD_SOCKET)" -e "\
 		$(LFTP_SETUP) \
 		mirror -R --only-newer --verbose $(REPO_NAME) $(BUILD_QUALIFIER); \
+		chmod -R a+rX $(BUILD_QUALIFIER); \
 		quit"; \
 	else \
 		echo "No CDN credentials, will NOT update the remote with repo $(REPO_NAME)"; \
