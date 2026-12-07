@@ -129,10 +129,10 @@ QVector3D FaceRigItem::pictureOffset(qreal dx, qreal dy) const
     return m_rig ? m_rig->pictureOffset(QPointF{dx, dy}) : QVector3D{};
 }
 
-QPoint FaceRigItem::pupilOffset(const QStringList &bones, qreal x, qreal y)
+QVariantList FaceRigItem::pupilOffsets(const QStringList &bones, const QPointF &leftAim, const QPointF &rightAim)
 {
     if (!m_rig || bones.isEmpty()) {
-        return QPoint{};
+        return {QPoint{}, QPoint{}};
     }
     auto reach{m_reaches.constFind(bones)};
     if (reach == m_reaches.constEnd()) {
@@ -150,7 +150,9 @@ QPoint FaceRigItem::pupilOffset(const QStringList &bones, qreal x, qreal y)
         }
         reach = m_reaches.insert(bones, *shared);
     }
-    return reach->toward(QPointF{x, y}, std::hypot(x, y));
+    const auto toward{[&reach](const QPointF &aim) { return reach->toward(aim, std::hypot(aim.x(), aim.y())); }};
+    const PupilHold::Offsets held{m_pupilHold.place(leftAim, rightAim, {toward(leftAim), toward(rightAim)})};
+    return {held.left, held.right};
 }
 
 bool FaceRigItem::play(const QString &name, bool loop)
@@ -242,6 +244,7 @@ void FaceRigItem::load()
     m_inputs.clear();
     m_offsets.clear();
     m_reaches.clear();
+    m_pupilHold.reset();
 
     QString error;
     if (!m_source.isEmpty()) {

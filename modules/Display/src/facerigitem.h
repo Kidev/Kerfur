@@ -19,6 +19,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QUrl>
+#include <QVariantList>
 #include <QVector3D>
 
 #include <optional>
@@ -96,13 +97,14 @@ public:
     /// A move of `dx` pixels across and `dy` down the picture, as an offset
     /// for `setBoneOffset`.
     Q_INVOKABLE QVector3D pictureOffset(qreal dx, qreal dy) const;
-    /// A whole-pixel offset that each of `bones`, the bones that move the
-    /// pupils, can take: (`x`, `y`) points the way across and down the
-    /// picture, and its length, up to 1, is how far to go towards the
-    /// farthest offset that way that keeps every one of those pupils closed
-    /// (see `PupilReach`). The centre when one of `bones` is missing from the
-    /// rig or moves no pupil.
-    Q_INVOKABLE QPoint pupilOffset(const QStringList &bones, qreal x, qreal y);
+    /// The whole-pixel offsets of the two pupils of the picture, left then
+    /// right, that each of `bones`, the bones that move the pupils, can take.
+    /// Each aim points the way across and down the picture, and its length,
+    /// up to 1, is how far to go towards the farthest offset that way that
+    /// keeps every one of those pupils closed (see `PupilReach`). The pupils
+    /// stay where they are while their aims waver (see `PupilHold`). The
+    /// centre when one of `bones` is missing from the rig or moves no pupil.
+    Q_INVOKABLE QVariantList pupilOffsets(const QStringList &bones, const QPointF &leftAim, const QPointF &rightAim);
 
 signals:
     void sourceChanged();
@@ -159,6 +161,7 @@ private:
     /// The reach each set of pupil bones asked about shares, measured on
     /// first use.
     QHash<QStringList, PupilReach> m_reaches;
+    PupilHold m_pupilHold;
 
     /// The drawn triangles, three corners each, in pixels of the picture.
     QList<QPointF> m_corners;

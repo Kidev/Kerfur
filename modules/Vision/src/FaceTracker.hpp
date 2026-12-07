@@ -386,9 +386,11 @@ public:
     static constexpr double fallbackFieldOfView{70.0};
 
     /// The step past which `trackingSmoothing` mostly lets a new position
-    /// through: in degrees for the gaze, in frame widths for `faceCenter`.
+    /// through: in degrees for the gaze, in frame widths for `faceCenter`,
+    /// in metres for the distances.
     static constexpr double gazeSnapDegrees{4.0};
     static constexpr double centreSnapFraction{0.04};
+    static constexpr double distanceSnapMetres{0.1};
 
 public slots:
     void setResolution(const QString &resolution);

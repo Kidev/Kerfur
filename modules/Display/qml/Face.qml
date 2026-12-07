@@ -163,10 +163,9 @@ Item {
         if (rig.pictureSize.width <= 0) {
             return;
         }
-        const left = rig.pupilOffset(root.pupilBones, root.leftPupilAim.x, root.leftPupilAim.y);
-        const right = rig.pupilOffset(root.pupilBones, root.rightPupilAim.x, root.rightPupilAim.y);
-        rig.setBoneOffset("eye_n_R", rig.pictureOffset(left.x, left.y));
-        rig.setBoneOffset("eye_n_L", rig.pictureOffset(right.x, right.y));
+        const offsets = rig.pupilOffsets(root.pupilBones, root.leftPupilAim, root.rightPupilAim);
+        rig.setBoneOffset("eye_n_R", rig.pictureOffset(offsets[0].x, offsets[0].y));
+        rig.setBoneOffset("eye_n_L", rig.pictureOffset(offsets[1].x, offsets[1].y));
     }
 
     // Eyes closed for as long as the face sleeps. Whatever else is playing

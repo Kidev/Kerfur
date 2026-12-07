@@ -220,4 +220,31 @@ QPoint PupilReach::toward(const QPointF &direction, qreal fraction) const
     return rounded(unit * (static_cast<double>(wanted) / walkSteps));
 }
 
+PupilHold::PupilHold(double margin)
+    : m_margin{std::max(0.0, margin)}
+{
+}
+
+PupilHold::Offsets PupilHold::place(const QPointF &leftAim, const QPointF &rightAim, const Offsets &wanted)
+{
+    const auto movedFrom{[this](const QPointF &aim, const QPointF &anchor) {
+        return std::hypot(aim.x() - anchor.x(), aim.y() - anchor.y()) > m_margin;
+    }};
+    const bool kept{m_placed && !movedFrom(leftAim, m_leftAnchor) && !movedFrom(rightAim, m_rightAnchor) &&
+                    (leftAim != rightAim || m_offsets.left == m_offsets.right)};
+    if (kept || (m_placed && wanted == m_offsets)) {
+        return m_offsets;
+    }
+    m_placed = true;
+    m_leftAnchor = leftAim;
+    m_rightAnchor = rightAim;
+    m_offsets = wanted;
+    return m_offsets;
+}
+
+void PupilHold::reset()
+{
+    m_placed = false;
+}
+
 } // namespace Kerfur

@@ -1176,8 +1176,22 @@ void FaceTracker::measureHeads(const Kerfur::SceneGeometry &geometry,
 
 void FaceTracker::setAttentionPlacement(const Kerfur::Placement &placement)
 {
-    m_attentionDistance = placement.isValid() ? placement.floorDistanceMetres : -1.0;
-    m_attentionScreenDistance = placement.isValid() ? placement.screenDistanceMetres : -1.0;
+    if (!placement.isValid()) {
+        m_attentionDistance = -1.0;
+        m_attentionScreenDistance = -1.0;
+        return;
+    }
+    // Filtered as the gaze is: the distance decides how crossed the eyes
+    // are, and its jitter would move the pupils of a face that stands still.
+    qreal keep{0.0};
+    if (m_attentionScreenDistance >= 0.0 && m_attentionDistance >= 0.0) {
+        keep = Kerfur::smoothingWeight(m_trackingSmoothing,
+                                       placement.screenDistanceMetres - m_attentionScreenDistance,
+                                       distanceSnapMetres);
+    }
+    m_attentionDistance = m_attentionDistance * keep + placement.floorDistanceMetres * (1.0 - keep);
+    m_attentionScreenDistance = m_attentionScreenDistance * keep
+                                + placement.screenDistanceMetres * (1.0 - keep);
 }
 
 void FaceTracker::setGaze(const Kerfur::GazeAngles &gaze)

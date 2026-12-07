@@ -79,6 +79,48 @@ private:
     QBitArray m_reachable;
 };
 
+/// Keeps two pupils on their pixels while their aims waver.
+///
+/// A pupil moves in whole pixels, so an aim that sits on the line between two
+/// of them sends it back and forth with every wobble of the tracking. Two
+/// pupils aimed apart, as crossed eyes are, sit at different places against
+/// those lines, and then one of them hops while the other stays still. Held,
+/// the pupils move only once one of their aims is `margin` away from where it
+/// was when they last moved, and then both take the offsets they are given.
+///
+/// Two equal aims always get equal offsets: eyes that look the same way are
+/// never left a pixel apart by an earlier crossing.
+class PupilHold
+{
+public:
+    /// Half a pixel of a pupil that goes five pixels straight out at an aim
+    /// of 1.
+    static constexpr double defaultMargin{0.1};
+
+    struct Offsets
+    {
+        QPoint left;
+        QPoint right;
+
+        bool operator==(const Offsets &) const = default;
+    };
+
+    explicit PupilHold(double margin = defaultMargin);
+
+    /// The offsets to draw, given the offsets `wanted` for the aims
+    /// `leftAim` and `rightAim` now.
+    Offsets place(const QPointF &leftAim, const QPointF &rightAim, const Offsets &wanted);
+    /// Forgets the pupils: the next `place` takes what it is given.
+    void reset();
+
+private:
+    double m_margin{defaultMargin};
+    bool m_placed{false};
+    QPointF m_leftAnchor;
+    QPointF m_rightAnchor;
+    Offsets m_offsets;
+};
+
 } // namespace Kerfur
 
 #endif // KERFUR_PUPILREACH_H

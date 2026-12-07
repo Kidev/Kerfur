@@ -6,8 +6,10 @@
 
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSet>
 #include <QTest>
 
+#include <cmath>
 #include <optional>
 
 using namespace Kerfur;
@@ -81,6 +83,13 @@ private slots:
     void walksTowardsADirection();
     void holdsTheCentreForABoneOutsideAHole();
     void sharesOnlyWhatBothReach();
+
+    void holdTakesTheFirstOffsets();
+    void holdKeepsCrossedPupilsWhileTheAimWavers();
+    void holdMovesBothPupilsOnceTheAimMoves();
+    void holdGivesEqualAimsEqualOffsets();
+    void holdForgetsOnReset();
+    void heldPupilsStopHoppingOnTheReach();
 };
 
 void TestPupilReach::lightsAPixelFromThreeSamples()
@@ -167,6 +176,109 @@ void TestPupilReach::sharesOnlyWhatBothReach()
     QCOMPARE(shared.toward(QPointF{1.0, 0.0}, 1.0), QPoint(2, 0));
     QCOMPARE(full.intersected(full).count(), 81);
     QCOMPARE(full.intersected(reachOf(QStringLiteral("root"))).count(), 1);
+}
+
+void TestPupilReach::holdTakesTheFirstOffsets()
+{
+    PupilHold hold;
+    const PupilHold::Offsets wanted{QPoint{2, 0}, QPoint{-1, 1}};
+    QCOMPARE(hold.place(QPointF{0.4, 0.0}, QPointF{-0.2, 0.2}, wanted), wanted);
+}
+
+/// Crossed eyes aim apart, so a wobble of the aim crosses a pixel line for
+/// one pupil and not the other: that pupil stays where it is.
+void TestPupilReach::holdKeepsCrossedPupilsWhileTheAimWavers()
+{
+    PupilHold hold;
+    const PupilHold::Offsets first{QPoint{2, 0}, QPoint{1, 0}};
+    QCOMPARE(hold.place(QPointF{0.41, 0.0}, QPointF{0.21, 0.0}, first), first);
+    const PupilHold::Offsets hopped{QPoint{1, 0}, QPoint{1, 0}};
+    for (int wobble{0}; wobble < 10; ++wobble) {
+        const double step{wobble % 2 == 0 ? -0.03 : 0.02};
+        const PupilHold::Offsets wanted{wobble % 2 == 0 ? hopped : first};
+        QCOMPARE(hold.place(QPointF{0.41 + step, 0.0}, QPointF{0.21 + step, 0.0}, wanted), first);
+    }
+}
+
+void TestPupilReach::holdMovesBothPupilsOnceTheAimMoves()
+{
+    PupilHold hold;
+    const PupilHold::Offsets first{QPoint{2, 0}, QPoint{1, 0}};
+    hold.place(QPointF{0.41, 0.0}, QPointF{0.21, 0.0}, first);
+
+    // Within the margin of where they last moved, on either eye.
+    const PupilHold::Offsets wanted{QPoint{1, 0}, QPoint{0, 0}};
+    const double near{PupilHold::defaultMargin * 0.9};
+    QCOMPARE(hold.place(QPointF{0.41 - near, 0.0}, QPointF{0.21 - near, 0.0}, wanted), first);
+    QCOMPARE(hold.place(QPointF{0.41, near}, QPointF{0.21, 0.0}, wanted), first);
+
+    // Past it, on one eye only: both take what they are given.
+    const double far{PupilHold::defaultMargin * 1.1};
+    QCOMPARE(hold.place(QPointF{0.41, 0.0}, QPointF{0.21 - far, 0.0}, wanted), wanted);
+    // And they are held where they moved to.
+    QCOMPARE(hold.place(QPointF{0.41 + near, 0.0}, QPointF{0.21 - far + near, 0.0}, first), wanted);
+}
+
+/// Eyes that stop crossing look the same way: an offset left over from the
+/// crossing would leave them a pixel apart.
+void TestPupilReach::holdGivesEqualAimsEqualOffsets()
+{
+    PupilHold hold;
+    const PupilHold::Offsets crossed{QPoint{2, 0}, QPoint{1, 0}};
+    hold.place(QPointF{0.43, 0.0}, QPointF{0.37, 0.0}, crossed);
+
+    const PupilHold::Offsets straight{QPoint{2, 0}, QPoint{2, 0}};
+    QCOMPARE(hold.place(QPointF{0.4, 0.0}, QPointF{0.4, 0.0}, straight), straight);
+
+    // Equal offsets are held like any others.
+    QCOMPARE(hold.place(QPointF{0.38, 0.0}, QPointF{0.38, 0.0}, PupilHold::Offsets{QPoint{1, 0}, QPoint{1, 0}}),
+             straight);
+}
+
+void TestPupilReach::holdForgetsOnReset()
+{
+    PupilHold hold;
+    const PupilHold::Offsets first{QPoint{2, 0}, QPoint{1, 0}};
+    hold.place(QPointF{0.41, 0.0}, QPointF{0.21, 0.0}, first);
+    hold.reset();
+    const PupilHold::Offsets wanted{QPoint{1, 0}, QPoint{1, 0}};
+    QCOMPARE(hold.place(QPointF{0.4, 0.0}, QPointF{0.2, 0.0}, wanted), wanted);
+}
+
+/// On a real reach, an aim sitting on a pixel line moves a lone pupil back
+/// and forth, and the held one stays put.
+void TestPupilReach::heldPupilsStopHoppingOnTheReach()
+{
+    const PupilReach reach{reachOf(QStringLiteral("pupil"))};
+    const auto toward{[&reach](const QPointF &aim) { return reach.toward(aim, std::hypot(aim.x(), aim.y())); }};
+
+    // A pixel line along the x axis for the left pupil, and an aim well
+    // inside a pixel for the right one.
+    double line{-1.0};
+    for (double x{0.01}; x < 1.0 && line < 0.0; x += 0.001) {
+        if (toward(QPointF{x, 0.0}) != toward(QPointF{x - 0.001, 0.0})) {
+            line = x;
+        }
+    }
+    QVERIFY(line > 0.0);
+    const QPointF right{-0.5, 0.0};
+    QVERIFY(toward(right - QPointF{0.02, 0.0}) == toward(right + QPointF{0.02, 0.0}));
+
+    PupilHold hold;
+    QSet<QPoint> lonePositions;
+    QSet<QPoint> heldPositions;
+    for (int wobble{0}; wobble < 20; ++wobble) {
+        const double step{wobble % 2 == 0 ? 0.01 : -0.01};
+        const QPointF left{line + step, 0.0};
+        const QPointF shiftedRight{right.x() + step, 0.0};
+        const PupilHold::Offsets wanted{toward(left), toward(shiftedRight)};
+        const PupilHold::Offsets held{hold.place(left, shiftedRight, wanted)};
+        lonePositions.insert(wanted.left);
+        heldPositions.insert(held.left);
+        QCOMPARE(held.right, toward(right));
+    }
+    QCOMPARE(lonePositions.size(), 2);
+    QCOMPARE(heldPositions.size(), 1);
 }
 
 QTEST_GUILESS_MAIN(TestPupilReach)
