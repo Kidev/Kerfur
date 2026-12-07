@@ -86,9 +86,6 @@ struct LibcameraPipelineConfig
 /// sensor mode allows (thirty a second up to the binned mode of the IMX708,
 /// fourteen at its full size), and a rate above what the mode can do stalls
 /// the pipeline without an error.
-///
-/// A stream to a media server later attaches here: a `tee` after the caps,
-/// with an encoder branch beside the application sink.
 QString libcameraPipeline(const LibcameraPipelineConfig &config);
 
 /// Captures from one libcamera device through GStreamer's `libcamerasrc`.

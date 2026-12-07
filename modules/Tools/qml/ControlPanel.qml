@@ -20,7 +20,7 @@ import qml 1.0
 /// preview, the numbers it produces and the knobs that change them all live in
 /// the same section, because reading a knob's effect anywhere else is guesswork.
 ///
-/// Every section is closed until asked for. There are six of them and forty
+/// Every section is closed until asked for. There are eight of them and fifty
 /// odd controls, and a wall of sliders is a thing to scroll past rather than a
 /// thing to read. The header of a closed section carries the one line that says
 /// whether the thing behind it is working, which is what makes the closed state
@@ -81,6 +81,11 @@ Rectangle {
     // nothing being watched for happens faster than that.
     readonly property var updateRateLabels: ["3 Hz - idling", "6 Hz - default", "10 Hz - responsive", "15 Hz - maximum"]
     readonly property var updateRateValues: [3, 6, 10, 15]
+    // What the stream sends. Frigate detects at five frames a second and
+    // records whatever arrives.
+    readonly property var streamRateValues: [5, 10, 15, 20, 30]
+    readonly property var streamSideLabels: ["640 - light", "960", "1280 - default", "1920 - full detail"]
+    readonly property var streamSideValues: [640, 960, 1280, 1920]
     readonly property var blendModeNames: ["Additive", "Screen", "Replace", "Outer"]
     readonly property list<color> glowPresetColors: ["#44cbff", "#ff3a21", "#00ff00", "#ff98ff", "#ffffff"]
     // The gaming glow passes through these in turn, then back to the first.
@@ -166,6 +171,30 @@ Rectangle {
         if (root.speechRecognizer.errorString !== "")
             return root.colorBad;
         return root.speechRecognizer.modelProblem !== "" ? root.colorWarn : root.colorDim;
+    }
+
+    function streamSummary() {
+        switch (Stream.state) {
+        case Stream.Waiting:
+            return "waiting for the camera";
+        case Stream.Starting:
+            return "connecting";
+        case Stream.Live:
+            return "live, " + Stream.outputResolution;
+        case Stream.Retrying:
+            return "trying again";
+        case Stream.Failed:
+            return "failed";
+        }
+        return "off";
+    }
+
+    function streamColor() {
+        if (Stream.state === Stream.Failed)
+            return root.colorBad;
+        if (Stream.state === Stream.Retrying)
+            return root.colorWarn;
+        return Stream.state === Stream.Live ? root.colorOk : root.colorDim;
     }
 
     function visionColor() {
@@ -2195,6 +2224,115 @@ Rectangle {
                     label: "Read facial expressions"
 
                     onToggled: KSettings.expressionEnabled = !KSettings.expressionEnabled
+                }
+            }
+
+            // The camera and the microphone, sent on to a media server such
+            // as the one inside Frigate.
+            Section {
+                summary: root.streamSummary()
+                summaryColor: root.streamColor()
+                title: "Stream"
+                visible: Stream.available
+
+                Toggle {
+                    checked: Stream.enabled
+                    label: "Send the camera and the microphone"
+
+                    onToggled: Stream.enabled = !Stream.enabled
+                }
+
+                Text {
+                    color: root.streamColor()
+                    font.pixelSize: 9
+                    text: Stream.status
+                    visible: Stream.enabled
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
+
+                FieldLabel {
+                    text: "Address (rtsp://, rtmp:// or srt://)"
+                }
+
+                Field {
+                    id: streamAddressField
+
+                    placeholderText: "rtsp://frigate.local:8554/kerfur"
+                    text: Stream.address
+
+                    onEditingFinished: Stream.address = streamAddressField.text.trim()
+
+                    // Typing breaks the binding above. An address set by a
+                    // remote command still shows once the field is left.
+                    Connections {
+                        function onSettingsChanged() {
+                            if (!streamAddressField.activeFocus)
+                                streamAddressField.text = Stream.address;
+                        }
+
+                        target: Stream
+                    }
+                }
+
+                Text {
+                    color: root.colorWarn
+                    font.pixelSize: 9
+                    text: Stream.addressProblem
+                    visible: Stream.address !== "" && text !== ""
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
+
+                Toggle {
+                    checked: Stream.overlay
+                    label: "Draw what the models see"
+
+                    onToggled: Stream.overlay = !Stream.overlay
+                }
+
+                Toggle {
+                    checked: Stream.audio
+                    label: "Send the microphone"
+
+                    onToggled: Stream.audio = !Stream.audio
+                }
+
+                Text {
+                    color: root.colorDim
+                    font.pixelSize: 9
+                    text: "The microphone listens only while Hearing is on. Until then the stream carries silence."
+                    visible: Stream.audio && !(root.speechRecognizer && root.speechRecognizer.enabled)
+                    width: parent.width
+                    wrapMode: Text.WordWrap
+                }
+
+                Caption {
+                    label: "Frame rate"
+                    value: Stream.frameRate + " fps"
+                }
+
+                Combo {
+                    id: streamRateCombo
+
+                    currentIndex: root.streamRateValues.indexOf(Stream.frameRate)
+                    model: root.streamRateValues.map(rate => rate + " fps")
+
+                    onActivated: Stream.frameRate = root.streamRateValues[streamRateCombo.currentIndex]
+                }
+
+                Caption {
+                    label: "Picture size"
+                    value: Stream.outputResolution !== "" ? Stream.outputResolution : Stream.maxSide + " at most"
+                }
+
+                Combo {
+                    id: streamSideCombo
+
+                    currentIndex: root.streamSideValues.indexOf(Stream.maxSide)
+                    model: root.streamSideLabels
+
+                    onActivated: Stream.maxSide = root.streamSideValues[streamSideCombo.currentIndex]
                 }
             }
 

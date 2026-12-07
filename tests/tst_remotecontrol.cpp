@@ -3,10 +3,15 @@
 
 #include "remotecontrol.h"
 
+#include "feedstream.h"
+
+#include <QCoreApplication>
 #include <QDeadlineTimer>
 #include <QFile>
 #include <QLocalSocket>
+#include <QSettings>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QThread>
@@ -74,6 +79,19 @@ QByteArray replyFrom(QLocalSocket &socket)
     return socket.readLine().chopped(1);
 }
 
+/// Every reply line up to `ok`, or up to and including an `error:` line.
+QStringList repliesFrom(QLocalSocket &socket)
+{
+    QStringList lines;
+    for (QByteArray line{replyFrom(socket)}; !line.isEmpty(); line = replyFrom(socket)) {
+        lines.append(QString::fromUtf8(line));
+        if (line == "ok" || line.startsWith("error: ")) {
+            break;
+        }
+    }
+    return lines;
+}
+
 /// Fills `address` with `path`. False when the path does not fit.
 bool unixAddress(const QString &path, sockaddr_un &address)
 {
@@ -115,6 +133,7 @@ class TestRemoteControl : public QObject
     Q_OBJECT
 
 private slots:
+    void initTestCase();
     void init();
 
     void everyCommandParses_data();
@@ -126,6 +145,9 @@ private slots:
     void winkRefusesBadSeconds();
     void argumentsToOtherCommandsAreRefused();
     void unknownAndEmptyLinesAreRefused();
+    void streamArgumentsAreChecked_data();
+    void streamArgumentsAreChecked();
+    void streamAddressKeepsItsCase();
     void helpListsEveryCommand();
     void onlyTheFirstArgumentRunsTheClient();
 
@@ -144,6 +166,10 @@ private slots:
     void staleSocketFileIsReplaced();
     void liveServerKeepsItsSocket();
 
+    void streamCommandsReachTheStream();
+    void streamOnIsRefusedWhenItCannotStart();
+    void streamCommandsAreRefusedWithoutAStream();
+
     void clientReportsEachOutcome();
     void clientRefusesAMultiLineCommand();
 
@@ -153,8 +179,16 @@ private:
     std::unique_ptr<QTemporaryDir> m_directory;
 };
 
+void TestRemoteControl::initTestCase()
+{
+    QStandardPaths::setTestModeEnabled(true);
+    QCoreApplication::setOrganizationName(QStringLiteral("kidev"));
+    QCoreApplication::setApplicationName(QStringLiteral("tst_remotecontrol"));
+}
+
 void TestRemoteControl::init()
 {
+    QSettings{}.remove(QStringLiteral("Stream"));
     m_directory = std::make_unique<QTemporaryDir>();
     QVERIFY(m_directory->isValid());
 }
@@ -178,6 +212,13 @@ void TestRemoteControl::everyCommandParses_data()
     row("anim", RemoteAction::Anim);
     row("image", RemoteAction::Image);
     row("help", RemoteAction::Help);
+    row("stream", RemoteAction::StreamStatus);
+    row("stream status", RemoteAction::StreamStatus);
+    row("stream on", RemoteAction::StreamOn);
+    row("stream off", RemoteAction::StreamOff);
+    row("stream to rtsp://frigate:8554/kerfur", RemoteAction::StreamTo);
+    row("stream overlay on", RemoteAction::StreamOverlay);
+    row("stream audio off", RemoteAction::StreamAudio);
 }
 
 void TestRemoteControl::everyCommandParses()
@@ -257,11 +298,49 @@ void TestRemoteControl::unknownAndEmptyLinesAreRefused()
     }
 }
 
+void TestRemoteControl::streamArgumentsAreChecked_data()
+{
+    QTest::addColumn<QString>("line");
+    QTest::newRow("unknown verb") << QStringLiteral("stream maybe");
+    QTest::newRow("on with more") << QStringLiteral("stream on now");
+    QTest::newRow("to alone") << QStringLiteral("stream to");
+    QTest::newRow("to http") << QStringLiteral("stream to http://frigate/kerfur");
+    QTest::newRow("to a file") << QStringLiteral("stream to file:///tmp/kerfur.mp4");
+    QTest::newRow("to two words") << QStringLiteral("stream to rtsp://frigate/a b");
+    QTest::newRow("overlay alone") << QStringLiteral("stream overlay");
+    QTest::newRow("overlay maybe") << QStringLiteral("stream overlay maybe");
+    QTest::newRow("audio number") << QStringLiteral("stream audio 1");
+    QTest::newRow("unknown setting") << QStringLiteral("stream sideways on");
+}
+
+void TestRemoteControl::streamArgumentsAreChecked()
+{
+    QFETCH(QString, line);
+    const RemoteCommand command{RemoteControl::parse(line)};
+    QCOMPARE(command.action, RemoteAction::Invalid);
+    QVERIFY(!command.problem.isEmpty());
+    QVERIFY(command.address.isEmpty());
+}
+
+/// The words of a command ignore case, and the address keeps its own: a
+/// path on a server is case sensitive.
+void TestRemoteControl::streamAddressKeepsItsCase()
+{
+    const RemoteCommand command{RemoteControl::parse(u"STREAM To rtsp://Frigate:8554/Kerfur")};
+    QCOMPARE(command.action, RemoteAction::StreamTo);
+    QCOMPARE(command.address, QStringLiteral("rtsp://Frigate:8554/Kerfur"));
+
+    const RemoteCommand overlay{RemoteControl::parse(u"stream OVERLAY On")};
+    QCOMPARE(overlay.action, RemoteAction::StreamOverlay);
+    QVERIFY(overlay.on);
+    QVERIFY(!RemoteControl::parse(u"stream audio off").on);
+}
+
 void TestRemoteControl::helpListsEveryCommand()
 {
     const QStringList lines{RemoteControl::help()};
     const QString all{lines.join(u'\n')};
-    for (const char *name : {"meow", "wink", "greet", "angry", "anim", "image", "help"}) {
+    for (const char *name : {"meow", "wink", "greet", "angry", "anim", "image", "stream", "help"}) {
         QVERIFY2(all.contains(QString::fromLatin1(name)), name);
     }
     for (const QString &line : lines) {
@@ -535,6 +614,77 @@ void TestRemoteControl::liveServerKeepsItsSocket()
     client->write("anim\n");
     QCOMPARE(replyFrom(*client), QByteArray{"ok"});
     QCOMPARE(spies.anim.count(), 1);
+}
+
+void TestRemoteControl::streamCommandsReachTheStream()
+{
+    // An encoder that ends at once: the commands are tested, not the stream.
+    QSettings{}.setValue(QStringLiteral("Stream/encoder"),
+                         QStandardPaths::findExecutable(QStringLiteral("true")));
+    FeedStream stream{nullptr};
+    RemoteControl remote{socketIn(*m_directory), &stream};
+    const Spies spies{&remote};
+    const auto client{connectTo(socketIn(*m_directory))};
+
+    client->write("stream to rtsp://kerfur:secret@frigate:8554/kerfur\n");
+    QCOMPARE(replyFrom(*client), QByteArray{"ok"});
+    QCOMPARE(stream.address(), QStringLiteral("rtsp://kerfur:secret@frigate:8554/kerfur"));
+
+    client->write("stream on\n");
+    QCOMPARE(replyFrom(*client), QByteArray{"ok"});
+    QVERIFY(stream.enabled());
+
+    client->write("stream overlay on\nstream audio off\n");
+    QCOMPARE(replyFrom(*client), QByteArray{"ok"});
+    QCOMPARE(replyFrom(*client), QByteArray{"ok"});
+    QVERIFY(stream.overlay());
+    QVERIFY(!stream.audio());
+
+    client->write("stream\n");
+    const QStringList status{repliesFrom(*client)};
+    QCOMPARE(status.last(), QStringLiteral("ok"));
+    QVERIFY(status.first().startsWith(QStringLiteral("stream: ")));
+    const QString all{status.join(u'\n')};
+    QVERIFY(all.contains(QStringLiteral("frigate:8554/kerfur")));
+    QVERIFY(!all.contains(QStringLiteral("secret")));
+
+    client->write("stream off\n");
+    QCOMPARE(replyFrom(*client), QByteArray{"ok"});
+    QVERIFY(!stream.enabled());
+    QTRY_COMPARE(stream.state(), FeedStream::State::Off);
+    QCOMPARE(spies.total(), 0);
+}
+
+void TestRemoteControl::streamOnIsRefusedWhenItCannotStart()
+{
+    QSettings{}.setValue(QStringLiteral("Stream/encoder"),
+                         QStandardPaths::findExecutable(QStringLiteral("true")));
+    FeedStream stream{nullptr};
+    RemoteControl remote{socketIn(*m_directory), &stream};
+    const auto client{connectTo(socketIn(*m_directory))};
+
+    // No address yet.
+    client->write("stream on\n");
+    QVERIFY(replyFrom(*client).startsWith("error: "));
+    QVERIFY(!stream.enabled());
+
+    // An address, and no encoder.
+    stream.setAddress(QStringLiteral("rtsp://frigate:8554/kerfur"));
+    QSettings{}.setValue(QStringLiteral("Stream/encoder"), m_directory->filePath(QStringLiteral("none")));
+    client->write("stream on\n");
+    QVERIFY(replyFrom(*client).startsWith("error: "));
+    QVERIFY(!stream.enabled());
+    QCOMPARE(client->state(), QLocalSocket::ConnectedState);
+}
+
+void TestRemoteControl::streamCommandsAreRefusedWithoutAStream()
+{
+    RemoteControl remote{socketIn(*m_directory)};
+    const auto client{connectTo(socketIn(*m_directory))};
+    for (const char *line : {"stream\n", "stream on\n", "stream to rtsp://frigate/kerfur\n"}) {
+        client->write(line);
+        QVERIFY2(replyFrom(*client).startsWith("error: "), line);
+    }
 }
 
 void TestRemoteControl::clientReportsEachOutcome()

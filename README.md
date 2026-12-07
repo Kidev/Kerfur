@@ -42,6 +42,11 @@ On Linux, Kerfur takes commands on the Unix socket `kerfur.sock` in your runtime
 | `angry` | the back button (mouse 4) |
 | `anim` | the forward button (mouse 5) |
 | `image` | the P key |
+| `stream` | prints the state and the settings of the [stream](#streaming-the-camera) |
+| `stream on`, `stream off` | the switch of *Stream* in the panel |
+| `stream to <address>` | the address in *Stream* |
+| `stream overlay on`, `stream overlay off` | *Draw what the models see* |
+| `stream audio on`, `stream audio off` | *Send the microphone* |
 | `help` | lists the commands |
 
 As with a click, a command sent while the face is angry or shows an image only calms the face or puts the image away.
@@ -137,6 +142,51 @@ A stranger with neither feet nor eyes in view is assumed to be 1.70 m tall. The 
 With nobody in view for 30 seconds, Kerfur stops running the models and only compares frames with each other, twice a second. Each frame is reduced to a 128 pixel wide grey thumbnail (on a Pi camera module, from the luma plane alone, without converting the frame to colour) and compared with the first thumbnail taken after the models stopped. A change of exposure or of the room light, which moves every pixel at once, is subtracted first. In a lit room, a pixel counts as changed when it moves by 16 grey levels. A dark room spans far fewer levels, so the threshold shrinks in proportion to the contrast of the first thumbnail, down to 3. The second thumbnail measures the camera's noise, and the threshold stays three and a half standard deviations above it, so the gain a camera adds in the dark does not wake the models by itself. Once more than 1% of the picture has changed, the models run again; if they find nobody within 3 seconds, watching resumes and the current picture becomes the new reference. All four figures are in the *Vision* section, beside a readout of how much of the picture changed last. Turning off *Watch for motion when nobody is around* keeps the models running.
 
 Kerfur sleeps while it watches: its eyes close and z's rise from the top right corner of the face.
+
+### Streaming the camera
+Kerfur can send what its camera sees and what its microphone hears to a media server on your network, such as the go2rtc server inside [Frigate](https://frigate.video). It encodes the picture in H.264 and the sound in AAC with ffmpeg, which has to be installed (`sudo apt install ffmpeg` on Raspberry Pi OS), and publishes them to an `rtsp://`, `rtsps://`, `rtmp://`, `rtmps://` or `srt://` address. Kerfur only sends: the server needs no access to Kerfur's computer.
+
+The *Stream* section of the panel holds the switch, the address, and three settings:
+
+- *Draw what the models see* draws the boxes, names, skeletons and held objects of the latest analysis pass over the picture, in the colours of the camera preview.
+- *Send the microphone* adds the sound the microphone captures for speech recognition, at 16 kHz mono. The microphone listens only while *Hearing* is on, and the stream carries silence until then.
+- *Frame rate* (10 frames a second by default) and *Picture size* (1280 pixels on the longer side by default) set what is encoded. The picture stays in the camera's proportions and is never enlarged.
+
+Kerfur takes the picture before any model runs, so the stream works with the analysis turned down or off, as long as *Vision* has the camera open. It goes out as the camera sees the room, without the mirroring of the preview, and turns black while the camera delivers nothing. The status line under the switch says whether the stream is live and why it stopped. A stream that stops, because the server restarted or the network went away, starts again on its own after a pause that grows from 2 to 30 seconds.
+
+The settings are kept in the `Stream` group of the settings file. The `Stream/encoder` key, unset by default, names an ffmpeg other than the one on the `PATH`. The Raspberry Pi 5 has no hardware H.264 encoder, so ffmpeg encodes in software, and a smaller picture or a lower frame rate leaves more of the processor to the models.
+
+To receive the stream in Frigate, declare a go2rtc stream with an empty source, which accepts a stream pushed to it, and read it back as a camera:
+```yaml
+go2rtc:
+  streams:
+    kerfur:
+
+cameras:
+  kerfur:
+    ffmpeg:
+      inputs:
+        - path: rtsp://127.0.0.1:8554/kerfur
+          input_args: preset-rtsp-restream
+          roles:
+            - detect
+            - record
+```
+
+Then point Kerfur at it, from the panel or from another computer:
+```console
+kidev:~$ ssh kidev@kerfur /opt/Kerfur/Kerfur/Kerfur --remote stream to rtsp://frigate.local:8554/kerfur
+kidev:~$ ssh kidev@kerfur /opt/Kerfur/Kerfur/Kerfur --remote stream on
+```
+
+Home Assistant can switch the stream with two shell commands, given an ssh key that logs in to Kerfur's computer and a `known_hosts` entry for it:
+```yaml
+shell_command:
+  kerfur_stream_on: ssh -i /config/.ssh/kerfur kidev@kerfur /opt/Kerfur/Kerfur/Kerfur --remote stream on
+  kerfur_stream_off: ssh -i /config/.ssh/kerfur kidev@kerfur /opt/Kerfur/Kerfur/Kerfur --remote stream off
+```
+
+A stream left on when Kerfur quits starts again with Kerfur.
 
 ### Knowing people
 Kerfur ships with an empty gallery. Every profile carries the two models that learn a person (face recognition and speaker recognition), and people are taught from the control panel.

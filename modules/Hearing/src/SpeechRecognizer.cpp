@@ -3,6 +3,7 @@
 
 #include "SpeechRecognizer.hpp"
 
+#include "feedstream.h"
 #include "identitylibrary.h"
 #include "modeldirectory.h"
 #include "session.h"
@@ -462,6 +463,10 @@ void SpeechRecognizer::processAudioData(const QByteArray &data)
     const std::vector<float> samples{toMono16k(data)};
     if (samples.empty()) {
         return;
+    }
+
+    if (Kerfur::FeedStream &stream{Kerfur::FeedStream::instance()}; stream.wantsAudio()) {
+        stream.pushAudio(samples.data(), static_cast<qsizetype>(samples.size()));
     }
 
     for (const auto &utterance :

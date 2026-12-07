@@ -6,6 +6,7 @@
 #include "attention.h"
 #include "cameraselection.h"
 #include "faceanalysisworker.h"
+#include "feedstream.h"
 #include "identitylibrary.h"
 #include "identityregistry.h"
 #include "perceptiontypes.h"
@@ -203,6 +204,87 @@ std::optional<QPointF> feetOf(const Kerfur::AnalysedPerson &person)
         return std::nullopt;
     }
     return sum / seen;
+}
+
+/// A point or a box of the analysed frame, which is mirrored, in the
+/// camera's own picture, which the stream sends.
+QPointF unmirrored(const QPointF &point)
+{
+    return QPointF{1.0 - point.x(), point.y()};
+}
+
+QRectF unmirrored(const QRectF &box)
+{
+    return QRectF{1.0 - box.right(), box.top(), box.width(), box.height()};
+}
+
+/// Lines between the points of `edges` (index pairs) that are both present
+/// and, when `scores` are given, both at least `confidence`.
+void addBones(Kerfur::StreamOverlay &overlay,
+              const QVariantList &edges,
+              const QList<QPointF> &points,
+              const QList<double> &scores,
+              double confidence,
+              const QColor &colour)
+{
+    for (const QVariant &edge : edges) {
+        const QVariantList pair{edge.toList()};
+        const qsizetype from{pair.value(0).toInt()};
+        const qsizetype to{pair.value(1).toInt()};
+        if (from >= points.size() || to >= points.size()) {
+            continue;
+        }
+        if (!scores.isEmpty()
+            && (from >= scores.size() || to >= scores.size() || scores.at(from) < confidence
+                || scores.at(to) < confidence)) {
+            continue;
+        }
+        overlay.lines.append(
+            Kerfur::StreamOverlay::Line{unmirrored(points.at(from)), unmirrored(points.at(to)), colour});
+    }
+}
+
+/// What a pass found, drawn the way the camera preview draws it: faces
+/// boxed in green when the gallery names them and in cyan otherwise, bodies
+/// as skeletons, hands and what they hold boxed in amber.
+Kerfur::StreamOverlay streamOverlayOf(const Kerfur::AnalysisResult &result,
+                                      double keypointConfidence)
+{
+    const QColor known{0x7c, 0xff, 0x5a};
+    const QColor stranger{0x00, 0xe5, 0xff};
+    const QColor bones{0x40, 0xc4, 0xff};
+    const QColor hands{0xff, 0xd7, 0x40};
+    const QColor held{0xff, 0xb3, 0x00};
+
+    Kerfur::StreamOverlay overlay;
+    for (const Kerfur::AnalysedPerson &person : result.people) {
+        addBones(overlay,
+                 cocoSkeleton(),
+                 person.keypoints,
+                 person.keypointScores,
+                 keypointConfidence,
+                 bones);
+        for (const Kerfur::AnalysedHand *hand : {&person.leftHand, &person.rightHand}) {
+            if (!hand->valid) {
+                continue;
+            }
+            overlay.boxes.append(Kerfur::StreamOverlay::Box{unmirrored(hand->box), hands, hand->gesture});
+            if (hand->tracked) {
+                addBones(overlay, mediapipeHand(), hand->landmarks, {}, 0.0, hands);
+            }
+        }
+        for (const Kerfur::HeldObject &object : person.held) {
+            overlay.boxes.append(Kerfur::StreamOverlay::Box{unmirrored(object.box), held, object.label});
+        }
+    }
+    for (const Kerfur::AnalysedFace &face : result.faces) {
+        const bool named{!face.identity.isEmpty()};
+        overlay.boxes.append(Kerfur::StreamOverlay::Box{
+            unmirrored(face.box),
+            named ? known : stranger,
+            named ? (face.title.isEmpty() ? face.identity : face.title) : QString{}});
+    }
+    return overlay;
 }
 
 QString describeSize(const QSize &size)
@@ -742,11 +824,21 @@ bool FaceTracker::acceptFrame()
 
 void FaceTracker::processVideoFrame(const QVideoFrame &frame)
 {
+    // The stream takes its pictures as they arrive, at its own rate and
+    // before any model sees them.
+    Kerfur::FeedStream &stream{Kerfur::FeedStream::instance()};
+    const bool streamWants{stream.wantsFrame()};
     if (!acceptFrame()) {
+        if (streamWants) {
+            stream.pushFrame(Kerfur::imageFromVideoFrame(frame));
+        }
         return;
     }
 
     const QImage captured{Kerfur::imageFromVideoFrame(frame)};
+    if (streamWants) {
+        stream.pushFrame(captured);
+    }
     if (watching() && !captured.isNull()) {
         if (!motionWakes(Kerfur::MotionGate::thumbnail(captured))) {
             showWatchedFrame(captured);
@@ -777,23 +869,31 @@ void FaceTracker::processVideoFrame(const QVideoFrame &frame)
 
 void FaceTracker::processLibcameraFrame()
 {
+    Kerfur::FeedStream &stream{Kerfur::FeedStream::instance()};
+    const bool streamWants{stream.wantsFrame()};
     if (!acceptFrame()) {
+        if (streamWants) {
+            stream.pushFrame(m_libcamera.takeFrame());
+        }
         return;
     }
     // Watching reads the luma plane of the frame and nothing else. The colour
     // conversion is paid only for a frame that wakes the models, or one a view
-    // is showing.
+    // or the stream is showing.
     if (watching()) {
         if (!m_libcamera.holdLatest()) {
             return;
         }
         const bool wakes{motionWakes(m_libcamera.heldLumaThumbnail())};
-        if (!wakes && m_previewViewers == 0) {
+        if (!wakes && m_previewViewers == 0 && !streamWants) {
             m_libcamera.releaseHeld();
             return;
         }
         const QImage held{m_libcamera.heldFrame()};
         m_libcamera.releaseHeld();
+        if (streamWants) {
+            stream.pushFrame(held);
+        }
         if (!wakes) {
             showWatchedFrame(held);
             return;
@@ -806,6 +906,9 @@ void FaceTracker::processLibcameraFrame()
         return;
     }
     const QImage captured{m_libcamera.takeFrame()};
+    if (streamWants) {
+        stream.pushFrame(captured);
+    }
     if (captured.isNull()) {
         // Also the case of a notification that found the frame already taken,
         // which says nothing; a frame that could not be read says why.
@@ -922,6 +1025,10 @@ void FaceTracker::applyResult(const Kerfur::AnalysisResult &result)
 
     if (!m_enabled) {
         return;
+    }
+
+    if (Kerfur::FeedStream &stream{Kerfur::FeedStream::instance()}; stream.wantsOverlay()) {
+        stream.setOverlayMarks(streamOverlayOf(result, m_keypointConfidence));
     }
 
     notePresence(!result.faces.isEmpty() || !result.people.isEmpty());
@@ -1257,6 +1364,8 @@ void FaceTracker::startWatching()
     // against the empty room as it is now.
     m_motionGate.clear();
     m_pendingPreview = QImage{};
+    // The models stop, and what they last saw is no longer there to draw.
+    Kerfur::FeedStream::instance().setOverlayMarks(Kerfur::StreamOverlay{});
     m_frameThrottleTimer.setInterval(frameInterval());
     qCInfo(trackerLog) << "nobody in view; watching for motion at" << m_watchHz << "Hz";
     emit watchingChanged();

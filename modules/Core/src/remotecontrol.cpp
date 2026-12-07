@@ -3,6 +3,9 @@
 
 #include "remotecontrol.h"
 
+#include "feedstream.h"
+#include "streamformat.h"
+
 #include <QDir>
 #include <QFileInfo>
 #include <QLatin1StringView>
@@ -10,6 +13,7 @@
 #include <QStandardPaths>
 #include <QTextStream>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -77,8 +81,31 @@ constexpr std::array commandSpecs{
                 RemoteAction::Image,
                 ""_L1,
                 "show one of your images in place of the face, as the P key does"_L1},
+    CommandSpec{"stream"_L1,
+                RemoteAction::StreamStatus,
+                "[status]"_L1,
+                "print the state and the settings of the camera stream"_L1},
+    CommandSpec{"stream"_L1,
+                RemoteAction::StreamOn,
+                "on|off"_L1,
+                "start or stop sending the camera and the microphone to the stream address"_L1},
+    CommandSpec{"stream"_L1,
+                RemoteAction::StreamTo,
+                "to <address>"_L1,
+                "stream to an rtsp://, rtsps://, rtmp://, rtmps:// or srt:// address"_L1},
+    CommandSpec{"stream"_L1,
+                RemoteAction::StreamOverlay,
+                "overlay on|off"_L1,
+                "draw what the models see over the streamed picture"_L1},
+    CommandSpec{"stream"_L1,
+                RemoteAction::StreamAudio,
+                "audio on|off"_L1,
+                "send the microphone with the picture"_L1},
     CommandSpec{"help"_L1, RemoteAction::Help, ""_L1, "list these commands"_L1},
 };
+
+constexpr QLatin1StringView streamUsage{
+    "stream takes status, on, off, to <address>, overlay on|off or audio on|off"_L1};
 
 RemoteCommand refusal(const QString &problem)
 {
@@ -87,11 +114,72 @@ RemoteCommand refusal(const QString &problem)
     return command;
 }
 
+RemoteCommand withAction(RemoteAction action)
+{
+    RemoteCommand command;
+    command.action = action;
+    return command;
+}
+
+/// The arguments of `stream`, the command name left out.
+RemoteCommand parseStream(const QStringList &arguments)
+{
+    if (arguments.isEmpty()) {
+        return withAction(RemoteAction::StreamStatus);
+    }
+    const QString verb{arguments.first().toLower()};
+    if (arguments.size() == 1) {
+        if (verb == "status"_L1) {
+            return withAction(RemoteAction::StreamStatus);
+        }
+        if (verb == "on"_L1) {
+            return withAction(RemoteAction::StreamOn);
+        }
+        if (verb == "off"_L1) {
+            return withAction(RemoteAction::StreamOff);
+        }
+        return refusal(streamUsage);
+    }
+    if (arguments.size() != 2) {
+        return refusal(streamUsage);
+    }
+    if (verb == "to"_L1) {
+        const QString problem{StreamFormat::addressProblem(arguments.at(1))};
+        if (!problem.isEmpty()) {
+            return refusal(u"stream to: %1"_s.arg(problem));
+        }
+        RemoteCommand command{withAction(RemoteAction::StreamTo)};
+        command.address = arguments.at(1);
+        return command;
+    }
+    if (verb != "overlay"_L1 && verb != "audio"_L1) {
+        return refusal(streamUsage);
+    }
+    const QString state{arguments.at(1).toLower()};
+    if (state != "on"_L1 && state != "off"_L1) {
+        return refusal(u"stream %1 takes on or off"_s.arg(verb));
+    }
+    RemoteCommand command{
+        withAction(verb == "overlay"_L1 ? RemoteAction::StreamOverlay : RemoteAction::StreamAudio)};
+    command.on = state == "on"_L1;
+    return command;
+}
+
 } // namespace
 
-RemoteControl::RemoteControl(QObject *parent) : RemoteControl{socketPath(), parent} {}
+RemoteControl::RemoteControl(QObject *parent)
+    : RemoteControl{socketPath(), &FeedStream::instance(), parent}
+{
+}
 
-RemoteControl::RemoteControl(const QString &path, QObject *parent) : QObject{parent}
+RemoteControl::RemoteControl(const QString &path, QObject *parent)
+    : RemoteControl{path, static_cast<FeedStream *>(nullptr), parent}
+{
+}
+
+RemoteControl::RemoteControl(const QString &path, FeedStream *stream, QObject *parent)
+    : QObject{parent}
+    , m_stream{stream}
 {
 #ifdef KERFUR_HAS_REMOTE
     listen(path);
@@ -130,6 +218,9 @@ RemoteCommand RemoteControl::parse(QStringView line)
     }
     const QString name{words.first().toLower()};
     const QStringList arguments{words.mid(1)};
+    if (name == "stream"_L1) {
+        return parseStream(arguments);
+    }
 
     for (const CommandSpec &spec : commandSpecs) {
         if (name != spec.name) {
@@ -167,12 +258,17 @@ RemoteCommand RemoteControl::parse(QStringView line)
 
 QStringList RemoteControl::help()
 {
-    QStringList lines;
+    QStringList usages;
+    qsizetype width{0};
     for (const CommandSpec &spec : commandSpecs) {
-        const QString usage{spec.arguments.isEmpty()
-                                ? QString{spec.name}
-                                : QString{spec.name} + u' ' + QString{spec.arguments}};
-        lines.append(u"%1  %2"_s.arg(usage, -15).arg(spec.meaning));
+        usages.append(spec.arguments.isEmpty() ? QString{spec.name}
+                                               : QString{spec.name} + u' ' + QString{spec.arguments});
+        width = std::max(width, usages.last().size());
+    }
+    QStringList lines;
+    for (qsizetype index{0}; index < usages.size(); ++index) {
+        lines.append(u"%1  %2"_s.arg(usages.at(index), -static_cast<int>(width))
+                         .arg(commandSpecs.at(static_cast<std::size_t>(index)).meaning));
     }
     return lines;
 }
@@ -392,6 +488,52 @@ QByteArray RemoteControl::run(const RemoteCommand &command)
         qCInfo(remoteLog) << "image";
         emit imageRequested();
         break;
+    case RemoteAction::StreamStatus:
+    case RemoteAction::StreamOn:
+    case RemoteAction::StreamOff:
+    case RemoteAction::StreamTo:
+    case RemoteAction::StreamOverlay:
+    case RemoteAction::StreamAudio:
+        return runStream(command);
+    }
+    return "ok\n";
+}
+
+QByteArray RemoteControl::runStream(const RemoteCommand &command)
+{
+    if (m_stream == nullptr) {
+        return "error: there is no stream here\n";
+    }
+    switch (command.action) {
+    case RemoteAction::StreamStatus:
+        return m_stream->describe().join(u'\n').toUtf8() + "\nok\n";
+    case RemoteAction::StreamOn: {
+        const QString problem{m_stream->startProblem()};
+        if (!problem.isEmpty()) {
+            return "error: " + problem.toUtf8() + '\n';
+        }
+        qCInfo(remoteLog) << "stream on";
+        m_stream->setEnabled(true);
+        break;
+    }
+    case RemoteAction::StreamOff:
+        qCInfo(remoteLog) << "stream off";
+        m_stream->setEnabled(false);
+        break;
+    case RemoteAction::StreamTo:
+        qCInfo(remoteLog).noquote() << "stream to" << StreamFormat::displayAddress(command.address);
+        m_stream->setAddress(command.address);
+        break;
+    case RemoteAction::StreamOverlay:
+        qCInfo(remoteLog) << "stream overlay" << (command.on ? "on" : "off");
+        m_stream->setOverlay(command.on);
+        break;
+    case RemoteAction::StreamAudio:
+        qCInfo(remoteLog) << "stream audio" << (command.on ? "on" : "off");
+        m_stream->setAudio(command.on);
+        break;
+    default:
+        return "error: not a stream command\n";
     }
     return "ok\n";
 }

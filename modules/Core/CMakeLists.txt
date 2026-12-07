@@ -62,6 +62,10 @@ qt_add_qml_module(
             src/greeter.h
             src/remotecontrol.cpp
             src/remotecontrol.h
+            src/streamformat.cpp
+            src/streamformat.h
+            src/feedstream.cpp
+            src/feedstream.h
 )
 
 target_link_libraries(${CORE_MODULE} PUBLIC Qt6::Core Qt6::Gui Qt6::Qml)

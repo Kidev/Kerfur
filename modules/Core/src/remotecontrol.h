@@ -19,8 +19,10 @@ class QLocalSocket;
 
 namespace Kerfur {
 
-/// What a remote command asks for. Each action stands for an input on the
-/// face.
+class FeedStream;
+
+/// What a remote command asks for. Each face action stands for an input on
+/// the face; each stream action reads or changes the `FeedStream`.
 enum class RemoteAction {
     Invalid, ///< Nothing: the line was refused, `RemoteCommand::problem` says why.
     Help,    ///< The list of commands, sent back to the caller.
@@ -30,6 +32,12 @@ enum class RemoteAction {
     Angry,   ///< The back button (mouse 4).
     Anim,    ///< The forward button (mouse 5).
     Image,   ///< The P key.
+    StreamStatus,  ///< The stream's state and settings, sent back to the caller.
+    StreamOn,      ///< Starts the stream.
+    StreamOff,     ///< Stops the stream.
+    StreamTo,      ///< Sets the stream's address to `RemoteCommand::address`.
+    StreamOverlay, ///< Draws the overlay on the stream, or stops, as `RemoteCommand::on` says.
+    StreamAudio,   ///< Sends the microphone with the stream, or stops, as `RemoteCommand::on` says.
 };
 
 /// One command line, parsed.
@@ -38,6 +46,10 @@ struct RemoteCommand
     RemoteAction action{RemoteAction::Invalid};
     /// How long a wink lasts. Zero for every other action.
     double seconds{0.0};
+    /// Where the stream goes, for StreamTo. Empty for every other action.
+    QString address;
+    /// On or off, for StreamOverlay and StreamAudio.
+    bool on{false};
     /// Why the line was refused. Empty unless `action` is Invalid.
     QString problem;
 };
@@ -80,10 +92,13 @@ public:
     static constexpr int clientRefused{1};
     static constexpr int clientUnreachable{2};
 
-    /// Listens on `socketPath()`.
+    /// Listens on `socketPath()`, with stream commands going to
+    /// `FeedStream::instance()`.
     explicit RemoteControl(QObject *parent = nullptr);
-    /// Listens on `path`.
+    /// Listens on `path`, and refuses stream commands.
     explicit RemoteControl(const QString &path, QObject *parent = nullptr);
+    /// Listens on `path`, with stream commands going to `stream`.
+    RemoteControl(const QString &path, FeedStream *stream, QObject *parent = nullptr);
     ~RemoteControl() override;
 
     /// `kerfur.sock` in the user's runtime directory, or empty when the
@@ -138,7 +153,10 @@ private:
     void refuseLongLine(QLocalSocket *client);
     QByteArray run(const RemoteCommand &command);
 
+    QByteArray runStream(const RemoteCommand &command);
+
     QLocalServer *m_server{nullptr};
+    FeedStream *m_stream{nullptr};
     int m_clients{0};
 };
 
